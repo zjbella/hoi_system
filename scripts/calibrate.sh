@@ -87,10 +87,12 @@ if [[ $action == feedback ]];then
 elif [[ $action == trial ]];then
  test -s "$d/fresh/$actor.npz"
  bash scripts/refit.sh "$actor" "$d"
- for trial in transfer oblique;do
+ for trial in transfer oblique coverage;do
   if ! test -s "$d/$trial/pool.npz";then
-   seed=861; if [[ $trial == oblique ]];then seed=5753;fi
-   python scripts/trial.py "$d/$trial" "$d/model" "$d/factor" --actor "$actor" --variant "$trial" --seed "$seed" --refresh "$d/refreshed"
+   seed=861; scope=all
+   if [[ $trial == oblique ]];then seed=5753;fi
+   if [[ $trial == coverage ]];then seed=49217;scope=test;fi
+   python scripts/trial.py "$d/$trial" "$d/model" "$d/factor" --actor "$actor" --variant "$trial" --scope "$scope" --seed "$seed" --refresh "$d/refreshed"
   fi
   play_group "$trial" "${cards[0]}" film 0
   python scripts/trial_report.py "$d/$trial" --actor "$actor"

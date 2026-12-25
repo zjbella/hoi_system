@@ -101,6 +101,7 @@ class PPODistillConfig:
 
     symaug: bool = False
     teacher_symmetry_coef: float = 0.0
+    digit_posture_coef: float = 0.0
     muon: bool = False
     compile: bool = False
     use_ddp: bool = True
@@ -154,6 +155,9 @@ class PPODistillConfig:
         if self.teacher_symmetry_coef < 0 or (self.teacher_symmetry_coef and
                                               (not self.symaug or self.stage != "teacher")):
             raise ValueError("Teacher equivariance requires stage=teacher and symaug")
+        if self.digit_posture_coef < 0 or (self.digit_posture_coef and
+                (self.stage != "teacher" or (self.symaug and not self.teacher_symmetry_coef))):
+            raise ValueError("Digit supervision uses original teacher samples exclusively")
         if not self.in_keys:
             raise ValueError("in_keys must contain at least one observation group")
         if not self.student_keys:
@@ -349,6 +353,7 @@ class PPODistillPolicy(TensorDictModuleBase):
 
         self.cfg = cfg
         self.wrist_prior = None
+        self.digit_target = None
         self.device = device
         self.observation_spec = observation_spec
         self.in_keys = tuple(cfg.in_keys)
@@ -596,6 +601,10 @@ class PPODistillPolicy(TensorDictModuleBase):
             act_transform=act_transform,
         )
         policy.hand_stats = getattr(env.command_manager,"hand_request",None)
+        if cfg.digit_posture_coef:
+            from ._digit_target import DigitTarget
+            policy.digit_target = DigitTarget(env)
+            policy.training_keys.append("digit_target")
         if cfg.wrist_teacher_coef or cfg.wrist_teacher_path:
             if (cfg.stage != "student2" or cfg.symaug or not cfg.wrist_teacher_path
                     or cfg.wrist_teacher_coef <= 0):
@@ -744,6 +753,8 @@ class PPODistillPolicy(TensorDictModuleBase):
         modules: list[nn.Module] = []
         if self.cfg.stage == "teacher":
             modules = [preproc, self.teacher_obs, self.actor]
+            if mode == "train" and self.digit_target is not None:
+                modules.append(Mod(self.digit_target, [ACTION_KEY], ["digit_target"]))
         elif self.cfg.stage == "student1":
             if mode == "train":
                 return MixedTeacherStudentRollout(
@@ -1021,6 +1032,7 @@ class PPODistillPolicy(TensorDictModuleBase):
         )
         for key in (
             "action_log_prob",
+            "digit_target",  # padding only, excluded by valid[:bsize]
             "adv",
             "ret",
             "is_init",
@@ -1090,6 +1102,9 @@ class PPODistillPolicy(TensorDictModuleBase):
         value_loss = (value_loss.reshape_as(valid) * valid).sum() / valid_cnt
 
         loss = policy_loss + entropy_loss + value_loss + self.cfg.teacher_symmetry_coef * sym_fit
+        if self.digit_target is not None:
+            digit_loss = self.digit_target.loss(actor_td["loc"], tensordict["digit_target"], valid)
+            loss = loss + self.cfg.digit_posture_coef * digit_loss
         wrist_l2 = loss.new_zeros(())
         if self.wrist_prior is not None:
             wrist_l2 = self.wrist_prior.loss(
@@ -1129,6 +1144,7 @@ class PPODistillPolicy(TensorDictModuleBase):
         return {
             "actor/policy_loss": policy_loss.detach(),
             "actor/wrist_l2": wrist_l2.detach(),
+            **({"actor/digit_posture": digit_loss.detach()} if self.digit_target is not None else {}),
             "actor/entropy": entropy.detach(),
             "actor/grad_norm": actor_grad_norm,
             "actor/encoder_grad_norm": encoder_grad_norm,

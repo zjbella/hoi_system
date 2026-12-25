@@ -31,6 +31,30 @@ def external(z, seed, variant):
     if variant == "transfer":
         gs = goals(z, (0.54, 0.60, 60.0))
         ratios = [1.0, 1.30]
+    elif variant == "coverage":
+        # Confirmatory study. No donor is needed to be eligible. Vary direction,
+        # height, yaw and distance continuously, at nominal and heavier load.
+        base = z["object_pos_w"]
+        forward = base - z["root_pos_w"]
+        forward[:, 2] = 0.0
+        forward /= np.linalg.norm(forward, axis=1, keepdims=True).clip(0.001)
+        R = Rotation.from_euler("z", rng.uniform(-35, 35, (n, 1)), degrees=True)
+        direction = R.apply(forward)
+        move = base + direction * rng.uniform(0.30, 0.62, (n, 1))
+        lift = base + direction * rng.uniform(0.04, 0.16, (n, 1))
+        lift[:, 2] += rng.uniform(0.25, 0.60, n)
+        turn = base + direction * rng.uniform(0.19, 0.36, (n, 1))
+        angles = rng.uniform(25, 65, n) * rng.choice([-1, 1], n)
+        quat = z["object_quat_w"]
+        quat_yaw = Rotation.from_euler("z", angles[:, None], degrees=True)
+        out = (quat_yaw * Rotation.from_quat(quat[:, [1, 2, 3, 0]])).as_quat()[
+            :, [3, 0, 1, 2]
+        ]
+        gs = [
+            (x.astype("f"), q.astype("f"))
+            for x, q in ((move, quat), (lift, quat), (turn, out))
+        ]
+        ratios = [1.0, 1.50]
     elif variant == "oblique":
         gs = goals(z, (0.41, 0.35, -40.0))
         # Change the effect direction too. The command still uses the initial object frame.
@@ -91,6 +115,13 @@ def produce(
     ids = np.flatnonzero((pool["lane"] == 0) & np.isin(pool["split"], splits))
     host = pool["host"][ids]
     split = pool["split"][ids]
+    if variant == "coverage":
+        if scope != "test":
+            raise ValueError("Coverage uses the entire reserved set only")
+        pairs = np.load("outputs/reference_pairs.npz")
+        host = np.flatnonzero(pairs["held"] & pairs["active"].all(-1))
+        assert (host // 5 % 5 == 0).all() and np.isin(pool["host"][ids], host).all()
+        split = np.full_like(host, 2)
     z = initial(host)
     h, j, g, q, c, mass, clock = external(z, seed, variant)
     n = len(h)
@@ -238,7 +269,7 @@ if __name__ == "__main__":
     parser.add_argument("--model", type=Path, default=Path("outputs/support01"))
     parser.add_argument("--seed", type=int, default=861)
     parser.add_argument(
-        "--variant", choices=["transfer", "oblique"], default="transfer"
+        "--variant", choices=["transfer", "oblique", "coverage"], default="transfer"
     )
     parser.add_argument(
         "--scope", choices=["all", "val", "test", "feedback"], default="all"

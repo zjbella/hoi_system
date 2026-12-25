@@ -239,7 +239,7 @@ def render(path, cases, step=2, show_goal=False, panel=None, scene_name=None):
                             if show_goal
                             else v[62] - x[0, 62]
                         )
-                        label = "minZ" if show_goal else "dz"
+                        label = "dMinZ" if show_goal else "dz"
                         draw.text(
                             (shift + 14, height - 41),
                             f"Err {dist * 100:5.1f} cm   {np.degrees(angle):5.1f} deg  {label} {lift * 100:+5.1f} cm",
