@@ -101,6 +101,76 @@ def selections(p, y, a):
     return ids, sel
 
 
+def opportunity(rows, valid, ix, active, outcome):
+    """Partition every task by its observed best alternative under a fixed budget.
+
+    A single trial per candidate gives an empirical ceiling, not an impossibility
+    result. Rejecting a whole pool counts as a miss at deployment.
+    """
+    selected = outcome[ix] & active
+    has = (outcome[rows] & valid).any(1)
+    # No cross-pool availability assumptions in this first partition.
+    assert np.all(~selected | has)
+    return selected, has
+
+
+def limits(a, y, ids, sub, sel):
+    k = ids.shape[1] // len(a["methods"])
+    choices = ids[sub]
+    name = str(a["methods"][-1])
+    valid = a["union_valid"].reshape(ids.shape)[sub]
+    own_valid = a[name + "_valid"].reshape(len(ids), k)[sub]
+    np.testing.assert_array_equal(valid[:, -k:], own_valid)
+    picked = sel[name + "_effects"][sub]
+    any_valid = own_valid.any(1)
+    np.testing.assert_array_equal(~any_valid, a[name + "_abstain"][sub])
+    out = {
+        "sampler": name,
+        "k": k,
+        "n": int(sub.sum()),
+        "abstain": int((~any_valid).sum()),
+    }
+    for key in (
+        "joint",
+        "stable",
+        "first_joint",
+        "end_stable",
+        "quiet_end",
+        "supported_lift",
+        "end_supported",
+    ):
+        if key not in y:
+            continue
+        hit, own = opportunity(choices[:, -k:], own_valid, picked, any_valid, y[key])
+        others = (y[key][choices[:, :-k]] & valid[:, :-k]).any(1)
+        by_source = {
+            "selected": int(hit.sum()),
+            "other_own": int((own & ~hit).sum()),
+            "other_pool_only": int((~own & others).sum()),
+            "none_observed": int((~own & ~others).sum()),
+        }
+        assert sum(by_source.values()) == out["n"]
+        out[key] = by_source
+    lost = any_valid
+    failure = {}
+    for criterion, label in [
+        ("contact", "missed_request"),
+        ("joint", "contact_without_goal"),
+        ("stable", "reached_without_hold"),
+        ("end_stable", "temporary_hold"),
+        ("quiet_end", "end_but_moving"),
+    ]:
+        if criterion not in y:
+            continue
+        yes = y[criterion][picked]
+        failure[label] = int((lost & ~yes).sum())
+        lost = lost & yes
+    failure["through_all_checks"] = int(lost.sum())
+    assert sum(failure.values()) + out["abstain"] == out["n"]
+    out["gates"] = failure
+    return out
+
+
 def tables(p, y, a):
     ids, sel = selections(p, y, a)
     rows = ids[:, 0]
@@ -130,6 +200,8 @@ def tables(p, y, a):
                 stat["rows"][key] = {
                     m: float(y[m][pick[sub]].mean()) for m in FIELDS if m in y
                 }
+            if "union_valid" in a:
+                stat["opportunities"] = limits(a, y, ids, sub, sel)
             stat["ceiling"] = {}
             for j, m in enumerate(a["methods"]):
                 k = ids.shape[1] // len(a["methods"])
@@ -190,6 +262,24 @@ def tables(p, y, a):
                             return y[name][sel[pick][sub]].reshape(n, -1).mean(1)
 
                         comp[name] = cluster(per_task(test), per_task(ref), cl[sub])
+                        if name in (
+                            "joint",
+                            "stable",
+                            "end_stable",
+                            "supported_lift",
+                            "end_supported",
+                        ):
+                            # Keep the old per-sample estimates as audit columns.
+                            def delivered(pick, sub=sub, per_task=per_task):
+                                value = per_task(pick)
+                                m, _, variant = pick.partition("_")
+                                if variant in ("effects", "score", "blind"):
+                                    value = value * (~a[m + "_abstain"][sub])
+                                return value
+
+                            comp["delivered_" + name] = cluster(
+                                delivered(test), delivered(ref), cl[sub]
+                            )
                     stat["contrasts"][test + " vs " + ref] = comp
                 stat["errors"] = {
                     k: forecast_errors(

@@ -46,6 +46,7 @@ for variant in ${CASES:-compact wide no_replay no_damping};do
     bash scripts/physical.sh "$name"
     if [[ ${COLLECT:-1} == 1 ]];then
         MEASURE_CARDS="$CARDS" bash scripts/calibrate.sh program "$here/student3/final.pt" "$here/test" collect
+        python scripts/adherence.py "$here/test/matched" --actor program
         for d in factor matched;do
             python scripts/diagnose.py "$here/test/$d" --actor program
         done

@@ -67,5 +67,6 @@ for cohort in transfer oblique coverage; do
 done
 if [[ $actor != wrist ]];then
   python scripts/contact_sensitivity.py "$d/matched" --actor "$actor"
+  python scripts/adherence.py "$d/matched" --actor "$actor"
 fi
 echo "$(date -Is) physical measurements complete for $actor"

@@ -24,3 +24,5 @@ if [[ ! -s "$d/$actor.npz" ]]; then
 fi
 test -s "$d/$actor.trace.npz"
 python scripts/diagnose.py "$d" --actor "$actor"
+python scripts/adherence.py "$d" --actor "$actor"
+python scripts/contact_sensitivity.py "$d" --actor "$actor"
