@@ -9,6 +9,7 @@ import effects
 import hydra
 import numpy as np
 import torch
+from active_adaptation.utils.math import quat_rotate_inverse
 from omegaconf import OmegaConf
 from torchrl.envs.utils import ExplorationType, set_exploration_type
 from train_ppo import CONFIG_PATH, TrainConfig
@@ -138,7 +139,15 @@ def main(cfg: TrainConfig):
                 [s.data.force_matrix_w[:, 0, 0].norm(dim=-1) for s in req.sensors], 1
             ).reshape(-1, 2, 6)
             if record is not None:
-                record.append(c, origin, f.flatten(1))
+                patch = None
+                if req.track_points:
+                    xyz = torch.stack(
+                        [s.data.contact_pos_w[:, 0, 0] for s in req.sensors], 1
+                    )
+                    patch = quat_rotate_inverse(
+                        c.obj_quat_w[:, None].expand(-1, 12, -1), xyz - c.obj_pos_w[:, None]
+                    )
+                record.append(c, origin, f.flatten(1), patch)
             present = ((f > 1) & expected).any(-1)
             match = (present | ~active).all(-1) & ~done
             flags["matched_hands"] |= match

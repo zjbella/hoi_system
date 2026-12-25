@@ -313,16 +313,28 @@ class Trace:
             (c.goal_target.object_pos_w - origin, c.goal_target.object_quat_w), 1
         )[ids]
         self.force = []
+        self.patch = []
 
-    def append(self, c, origin, force):
+    def append(self, c, origin, force, patch=None):
         self.frames.append(snapshot(c, origin)[self.ids])
-        self.force.append(force[self.ids].clone())
+        f = force[self.ids]
+        self.force.append(f.clone())
+        if patch is not None:
+            # PhysX reports one mean contact point per link-object pair, not every
+            # collision manifold. Mark unloaded pairs absent; zero is a valid position.
+            x = patch[self.ids]
+            assert x.shape == (*f.shape, 3)
+            self.patch.append(torch.where((f > 1)[..., None], x, float("nan")).half())
 
     def save(self, length, **extras):
         def cpu(x):
             return x.detach().cpu().numpy()
 
         rows = cpu(self.ids)
+        tactile = {}
+        if self.patch:
+            assert len(self.patch) == len(self.force)
+            tactile["patch"] = cpu(torch.stack(self.patch))
         self.path.parent.mkdir(parents=True, exist_ok=True)
         np.savez_compressed(
             self.path,
@@ -332,6 +344,7 @@ class Trace:
             goal=cpu(self.goal),
             names=np.asarray(self.names),
             rows=rows,
+            **tactile,
             **{k: np.asarray(v)[rows] for k, v in extras.items()},
         )
 

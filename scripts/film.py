@@ -144,10 +144,10 @@ vertices = np.asarray(
 )
 
 
-def render(path, cases, step=2, show_goal=False):
+def render(path, cases, step=2, show_goal=False, panel=None):
     scenes = list(cases)
     bar = 94
-    height = bar + H + 252 + 62
+    height = bar + H + 252 + 62 + (panel.height if panel else 0)
     fps = 50 // step
     frames = 0
     table = []
@@ -191,7 +191,8 @@ def render(path, cases, step=2, show_goal=False):
                     draw.rectangle((0, 43, n * W, 46), fill="#223853")
                     draw.rectangle((0, 43, round(n * W * t / end), 46), fill="#63DBC4")
                     tick = round(n * W * clock / end)
-                    draw.rectangle((tick - 2, 40, tick + 2, 49), fill="#FFC673")
+                    if 0 <= tick < n * W:
+                        draw.rectangle((tick - 2, 40, tick + 2, 49), fill="#FFC673")
                     for j, (x, g) in enumerate(lanes):
                         last = len(x) - 1
                         pos = min(last, t)
@@ -228,6 +229,8 @@ def render(path, cases, step=2, show_goal=False):
                             draw.text(
                                 (shift + 22, bar + 15), "END", font=bold, fill="#FFE8D4"
                             )
+                        if panel:
+                            panel(draw, shift, height - panel.height - 56, k, j, pos)
                         dist = np.linalg.norm(v[60:63] - g[:3])
                         angle = 2 * np.arccos(np.clip(abs(v[63:67] @ g[3:]), 0, 1))
                         lift = (

@@ -227,11 +227,11 @@ def evaluate(cfg: TrainConfig):
             )
             if collect:
                 snapshots.append(effects.snapshot(c, origin))
-            if recorder is not None:
-                recorder.append(c, origin, force)
             patch = quat_rotate_inverse(
                 c.obj_quat_w[:, None].expand(-1, 12, -1), patch - c.obj_pos_w[:, None]
             )
+            if recorder is not None:
+                recorder.append(c, origin, force, patch)
             gap = (patch.reshape(-1, 2, 6, 3) - r.center[r.choice, :, None]).norm(
                 dim=-1
             )

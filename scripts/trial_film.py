@@ -52,7 +52,7 @@ def decode(x, o, q):
     return np.repeat(state, 5, axis=0)[:61]
 
 
-def scenes(d, actor, goals, open_loop, methods):
+def scenes(d, actor, goals, open_loop, methods, panel=None):
     p = np.load(d / "pool.npz")
     a = np.load(d / "decisions.npz")
     if open_loop:
@@ -63,6 +63,12 @@ def scenes(d, actor, goals, open_loop, methods):
         states, z = real(d / (actor + ".trace.npz"))
         traces = {int(key): v for key, v in zip(z["rows"], states)}
         assert np.array_equal(np.flatnonzero(p["film"]), z["rows"])
+        if panel:
+            from contact_panel import contact_trace
+
+            tactile = contact_trace(z)
+            which = {int(row): i for i, row in enumerate(z["rows"])}
+            centers = p["center"]
     width = int(p["lane"].max()) + 1
     j = p["goal_id"]
     indices = np.flatnonzero(p["film"] & np.isin(j, goals))
@@ -86,6 +92,8 @@ def scenes(d, actor, goals, open_loop, methods):
                 if lanes:
                     np.testing.assert_allclose(v[0], lanes[0][0][0], atol=0.0001)
                 lanes.append((v, g))
+        if panel:
+            panel.append([(tactile, which[key], centers[key]) for key in keys])
         tag = "Generated | no physics" if open_loop else "Isaac Lab"
         yield (
             int(host[row]),
@@ -115,7 +123,15 @@ if __name__ == "__main__":
         action="store_true",
         help="Compare the four generators using a common refreshed selector.",
     )
+    ap.add_argument("--contacts", action="store_true")
     args = ap.parse_args()
+    panel = None
+    if args.contacts:
+        if args.open_loop:
+            ap.error("Force sensors are available only in executed trajectories")
+        from contact_panel import ContactPanel
+
+        panel = ContactPanel()
     if (
         "union_effects" in args.methods
         and "updated" in np.load(args.directory / "decisions.npz")["methods"]
@@ -132,7 +148,10 @@ if __name__ == "__main__":
         ]
     render(
         Path("outputs/films") / (args.name + ".mp4"),
-        scenes(args.directory, args.actor, args.goals, args.open_loop, args.methods),
+        scenes(
+            args.directory, args.actor, args.goals, args.open_loop, args.methods, panel
+        ),
         5 if args.open_loop else args.step,
         True,
+        panel=panel,
     )

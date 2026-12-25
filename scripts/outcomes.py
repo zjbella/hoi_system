@@ -91,8 +91,13 @@ def context_features(p, blind=False):
     )
 
 
-def observations(p, blind=False, dim=33):
+def observations(p, blind=False, dim=33, control=None):
     t = p["task"]
+    if control == "nominal":
+        # The real measured payload remains in the audit, only the network input changes.
+        p = {**p, "mass_ratio": np.ones(len(t), "f")}
+    if control == "no_mode":
+        return context_features(p, blind)
     b = axes(t)
     c = rotate(p["center"], b)
     off = rotate(p["arm"][:, :, 0] - p["center"], b)
@@ -194,13 +199,13 @@ def reframe_effects(e, b):
     return out
 
 
-def pack(p, y, blind=False, labels=EVENTS, canonical=True):
+def pack(p, y, blind=False, labels=EVENTS, canonical=True, control=None):
     audit(p, y)
     ix = group_ids(p)
     e, mask = physical(y)
     if canonical:
         e = reframe_effects(e, axes(p["task"]))
-    x = observations(p, blind=blind, dim=int(y["command_dim"]))
+    x = observations(p, blind=blind, dim=int(y["command_dim"]), control=control)
     posture = p["task"][:, :53]
     return [a[ix] for a in (x, posture, event_matrix(y, labels), e, mask, p["split"])]
 
@@ -215,7 +220,7 @@ def fit(pairs, kind="effects", seeds=(3, 17, 38), epochs=110, canonical=True):
     if all("supported_lift" in y for _, y in pairs):
         labels = SUPPORT
     width = len(labels)
-    data = [pack(p, y, kind == "blind", labels, canonical) for p, y in pairs]
+    data = [pack(p, y, kind == "blind", labels, canonical, kind) for p, y in pairs]
     x, j, s, e, m, v = [torch.from_numpy(np.concatenate(t)) for t in zip(*data)]
     assert (v == v[:, :1]).all()
     fit, valid = v[:, 0] == 0, v[:, 0] == 1
@@ -298,7 +303,7 @@ def fit(pairs, kind="effects", seeds=(3, 17, 38), epochs=110, canonical=True):
 @torch.no_grad()
 def infer(p, ck):
     width = len(ck.get("events", EVENTS))
-    x = torch.from_numpy(observations(p, ck["kind"] == "blind", ck["dim"]))
+    x = torch.from_numpy(observations(p, ck["kind"] == "blind", ck["dim"], ck["kind"]))
     j = torch.from_numpy(p["task"][:, :53])
     x = torch.cat([x, (j - ck["mean"]) @ ck["B"]], -1)
     x = ((x - ck["mu"]) / ck["sd"]).clamp(-4, 4)

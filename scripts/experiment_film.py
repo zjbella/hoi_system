@@ -8,7 +8,7 @@ from film import real, render, reference, pairs
 
 def read(path):
     xs, meta = real(path)
-    return xs, {k: meta[k] for k in meta.files if k not in ("state", "force")}
+    return xs, {k: meta[k] for k in meta.files if k not in ("state", "force", "patch")}
 
 
 def physics():
