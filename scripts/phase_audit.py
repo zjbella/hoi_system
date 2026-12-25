@@ -147,6 +147,8 @@ def audit(folder, roll):
             event_minus_onset=event - first(h),
             cue=cue,
             first_both=first(h == 3),
+            both_pre_cue=int((h[:event] == 3).any()),
+            both_post_cue=int((h[event + 1 : goal + 1] == 3).any()),
             both_before_goal=int((h[: goal + 1] == 3).any()),
             both_full=int((h == 3).any()),
             labels=runs(h),
@@ -282,6 +284,12 @@ def audit(folder, roll):
             moved=int((series("max_move_m") >= 0.2).sum()),
             single=int((series("cue") != 3).sum()),
             single_then_both=int(
+                ((series("cue") != 3) & (series("both_post_cue") > 0)).sum()
+            ),
+            both_then_single=int(
+                ((series("cue") != 3) & (series("both_pre_cue") > 0)).sum()
+            ),
+            single_ever_both=int(
                 ((series("cue") != 3) & (series("both_before_goal") > 0)).sum()
             ),
             single_full_both=int(

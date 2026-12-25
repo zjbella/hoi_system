@@ -89,11 +89,14 @@ def info(p, verify=False):
             m = by_host[row["host"]]
             assert m["motion"] == row["name"]
             state = ["无", "左手", "右手", "双手"]
-            row["note"] = (
-                state[int(m["cue"])]
-                + "提示 · "
-                + ("目标前出现双手" if int(m["both_before_goal"]) else "目标前无双手")
-            )
+            if m["cue"] == "3":
+                row["note"] = "双手提示"
+            elif m.get("both_post_cue") == "1":
+                row["note"] = state[int(m["cue"])] + "提示 · 后续转双手"
+            elif m.get("both_pre_cue") == "1":
+                row["note"] = state[int(m["cue"])] + "提示 · 此前用双手"
+            else:
+                row["note"] = state[int(m["cue"])] + "提示"
             row["audit"] = {
                 k: float(m[k])
                 for k in (
