@@ -1,0 +1,45 @@
+#!/bin/bash
+# Usage: CARDS=4,5,6,7 NENV=4096 bash scripts/stages.sh v2
+set -eo pipefail
+source "$(dirname "$0")/env.sh"
+export GPU_IDS=${CARDS:-4,5,6,7}
+export FIDELITY_STEPS=1
+unset EVENT_EVAL LOOP_EVAL FIDELITY LEGACY245 TEACHER_SAMPLER
+root="$PWD/outputs/${1:?unique run name}"
+mkdir -p "$root"
+exec 9>"$root/stages.lock"
+flock -n 9
+ranks=$(awk -F, '{print NF}' <<<"$GPU_IDS")
+N=${NENV:-4096}
+prev=
+for stage in teacher student1 student2 student3; do
+  export RUN_DIR="$root/$stage" AA_RUN_STATE_DIR="$root/$stage/completion"
+  mkdir -p "$AA_RUN_STATE_DIR"
+  if [[ -s "$RUN_DIR/final.pt" ]];then prev=$RUN_DIR/final.pt; continue;fi
+  export TASK_NAME=G1HoiObjTrackV2 CROSS_MODE_PROBABILITY=0
+  cmd=(bash scripts/train_minimal_stage.sh "$stage")
+  args=(algo.tracking_prior=true algo.gru_reads_mode=true 'algo.condition_keys=[longterm,mode]'
+     '~task.observation.extero.object_goal_progress' '~task.observation.extero.target_pos_b'
+     '~task.observation.extero.target_rot_b' task.num_envs="$N" eval=false wandb.mode=offline
+     checkpoint_interval=200 upload_interval=1000 ++task.sim.physx.gpu_max_rigid_patch_count=524288)
+  if [[ $ranks == 1 ]];then args+=(algo.use_ddp=false);fi
+  if [[ -n $prev ]];then cmd+=("$prev");fi
+  case $stage in
+    teacher) frames=1000000000;args+=(algo.teacher_symmetry_coef=0.05);;
+    student1) frames=300000000;args+=(task.observation.mode.hand_request.tracking_only=true);;
+    student2) frames=600000000;export CROSS_MODE_PROBABILITY=.45
+      args+=(task.observation.mode.hand_request.tracking_only=false task.reward.object.hand_execution.weight=2.0);;
+    student3) frames=900000000;export CROSS_MODE_PROBABILITY=.60
+      args+=(task=G1HoiObjTransport algo.goal_only_ppo=true '~task.termination.goal_success');;
+  esac
+  if [[ $stage == student3 && ! -s outputs/body.pt ]];then python scripts/fit_body_score.py;fi
+  frames=${FRAMES:-$frames}
+  export FIDELITY_STEPS=$((frames/(N*ranks)))
+  echo "$(date -Is) $stage global frames=$frames per rank=$N"
+  "${cmd[@]}" "${args[@]}" total_frames="$frames" exp_name="program_${stage}" >"$RUN_DIR/run.log" 2>&1
+  ck=$(python -c 'import yaml,sys;print(yaml.safe_load(open(sys.argv[1]))["run_dir"]+"/checkpoint_final.pt")' "$AA_RUN_STATE_DIR/run_state.yaml")
+  test -s "$ck"
+  ln -sfn "$ck" "$RUN_DIR/final.pt"
+  prev=$RUN_DIR/final.pt
+  if [[ ${STOP_AFTER:-} == "$stage" ]];then break;fi
+done

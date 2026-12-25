@@ -114,6 +114,8 @@ class PPODistillConfig:
     teacher_keys : Any = (OBS_KEY,OBS_PRIV_KEY)
     condition_keys: Any = (OBS_KEY,)
     gru_reads_mode: bool = False
+    tracking_prior: bool = False
+    goal_only_ppo: bool = False
 
     stage: str = "teacher"
 
@@ -391,8 +393,17 @@ class PPODistillPolicy(TensorDictModuleBase):
             )
         self.preproc = Seq(*vec_norm_list).to(device)
 
+        # Keep the same feature and parameter layout throughout transfer.
+        # Mask AFTER VecNorm. During Student1 only the GRU sees goal and command.
+        if cfg.tracking_prior and (not cfg.gru_reads_mode or tuple(cfg.condition_keys) != ("longterm","mode")):
+            raise ValueError("tracking_prior requires a goal and request conditioned GRU")
+        if cfg.goal_only_ppo and (not cfg.tracking_prior or cfg.stage != "student2"):
+            raise ValueError("goal_only_ppo is the final PPO stage")
+        def block(key,enabled):
+            return [Mod(lambda x: torch.zeros_like(x) if enabled else x,[key],[key])] if cfg.tracking_prior else []
         self.encoder_teacher = Seq(
             CatTensors([_normed_key(key) for key in self.privileged_in_keys], "_teacher_enc_inp", sort=False),
+            *block("_teacher_enc_inp",cfg.goal_only_ppo),
             Mod(
                 MLP(
                     num_units=[priv_obs_dim, *cfg.encoder_num_units],
@@ -428,6 +439,7 @@ class PPODistillPolicy(TensorDictModuleBase):
 
         self.encoder_condition = Seq(
             CatTensors([_normed_key(key) for key in self.condition_keys], "_condition_enc_inp", sort=False),
+            *block("_condition_enc_inp",cfg.tracking_prior and cfg.stage in ("teacher","student1")),
             Mod(
                 MLP(
                     num_units=[condition_obs_dim, *cfg.encoder_num_units],
@@ -764,7 +776,8 @@ class PPODistillPolicy(TensorDictModuleBase):
             info.update(self.train_distillation(tensordict.copy()))
         elif self.cfg.stage == "student2":
             info.update(self.train_policy(tensordict.copy()))
-            info.update(self.train_distillation(tensordict.copy()))
+            if not self.cfg.goal_only_ppo:
+                info.update(self.train_distillation(tensordict.copy()))
         else:
             raise ValueError(f"Invalid stage: {self.cfg.stage}")
         if self.hand_stats is not None:

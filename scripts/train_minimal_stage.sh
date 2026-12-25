@@ -25,6 +25,10 @@ case "$stage" in
     checkpoint=("checkpoint_path=${1:?Previous stage checkpoint required}")
     shift
     export TASK_NAME=G1HoiObjStudent3A
+    if [[ " $* " == *" task=G1HoiObjTransport "* ]];then
+      export TRAIN_REPLAY=${TRAIN_REPLAY:-"$root/outputs/r0"}
+      if [[ "$TRAIN_REPLAY" == off ]];then unset TRAIN_REPLAY;fi
+    fi
     algo=hoi.ppo_distill_stu2
     extra+=("total_frames=300000000")
     ;;

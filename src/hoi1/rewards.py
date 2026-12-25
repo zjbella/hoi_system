@@ -264,7 +264,9 @@ class object_position_error_exp(RewardV2["HoiCommands"]):
         error = (
             self.command_manager.ref_obj_pos_w - self.command_manager.obj_pos_w
         ).square().sum(dim=-1, keepdim=True)
-        return torch.exp(-error / (self.std**2))
+        req = getattr(self.command_manager, "hand_request", None)
+        gate = 1.0 - freedom(self.command_manager) if getattr(req, "program", False) else 1.0
+        return gate * torch.exp(-error / (self.std**2))
 
 
 class goal_object_position_error_exp(object_position_error_exp):
@@ -387,7 +389,9 @@ class object_orientation_error_exp(RewardV2["HoiCommands"]):
             self.command_manager.ref_obj_quat_w,
             self.command_manager.obj_quat_w,
         ).square().reshape(self.num_envs, 1)
-        return torch.exp(-error / (self.std**2))
+        req = getattr(self.command_manager, "hand_request", None)
+        gate = 1.0 - freedom(self.command_manager) if getattr(req, "program", False) else 1.0
+        return gate * torch.exp(-error / (self.std**2))
 
 
 class goal_object_orientation_error_exp(object_orientation_error_exp):

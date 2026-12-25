@@ -22,15 +22,17 @@ feet = (
 f = t.cat(
     [q, (root - obj)[:, :2].norm(dim=1, keepdim=True), (root - obj)[:, 2:], feet], 1
 )
-mu = f.mean(0)
-sd = f.std(0).clamp_min(0.09)
+train = (~pairs["held"]) & (np.arange(len(pairs["held"])) // 5 % 5 > 1)
+valid = t.from_numpy(np.repeat(train, z["motion_lengths"].astype(int)))
+mu = f[valid].mean(0)
+sd = f[valid].std(0).clamp_min(0.09)
 f = (f - mu) / sd
 X = []
 C = []
 offset = 0
 for i, length in enumerate(z["motion_lengths"]):
     length = int(length)
-    if not pairs["held"][i]:
+    if train[i]:
         ids = t.arange(20, length)
         X.append(f[offset + ids[:, None] - t.tensor([20, 15, 10, 5, 0])].flatten(1))
         rel = ids - int(pairs["event"][i])
@@ -59,7 +61,7 @@ for step in range(4500):
     loss.backward()
     opt.step()
     if step % 500 == 0:
-        print(step, float(loss), flush=True)
+        print(step, float(loss.detach()), flush=True)
 assert t.isfinite(loss)
 weights = t.zeros(len(mu))
 for ids in [
@@ -70,9 +72,16 @@ for ids in [
         ("shoulder", "elbow"),
         ("wrist",),
     ]
-] + [list(range(29, len(names))), list(range(len(names), len(mu)))]:
+] + [
+    [
+        i
+        for i, n in enumerate(names)
+        if any(k in n for k in ("thumb", "index", "middle", "ring", "pinky"))
+    ],
+    list(range(len(names), len(mu))),
+]:
     weights[ids] = 1 / (6 * len(ids))
 t.save(
     dict(names=names, mu=mu, sd=sd, weights=weights, state=net.state_dict()),
-    "outputs/fidelity/body.pt",
+    "outputs/body.pt",
 )

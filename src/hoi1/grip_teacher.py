@@ -1,41 +1,64 @@
 """Teacher-only finger observations and per-hand tracking for the z-up Weave table."""
+
 import torch
 from active_adaptation.envs.mdp.observations.base import ObservationV2
 from active_adaptation.envs.mdp.rewards.base import RewardV2
-from active_adaptation.utils.math import quat_conjugate, quat_mul, quat_rotate_inverse, matrix_from_quat
+from active_adaptation.utils.math import (
+    quat_conjugate,
+    quat_mul,
+    quat_rotate_inverse,
+    matrix_from_quat,
+)
 from active_adaptation.utils.symmetry import SymmetryTransform
 from .observations import ROT6_MIRROR
 from .hand_request import freedom
 
-DIGITS = ('thumb_intermediate', 'thumb_distal', 'index_intermediate',
-          'middle_intermediate', 'ring_intermediate', 'pinky_intermediate')
-NAMES = tuple(f'{side}_{digit}' for side in ('L', 'R') for digit in DIGITS)
+DIGITS = (
+    "thumb_intermediate",
+    "thumb_distal",
+    "index_intermediate",
+    "middle_intermediate",
+    "ring_intermediate",
+    "pinky_intermediate",
+)
+NAMES = tuple(f"{side}_{digit}" for side in ("L", "R") for digit in DIGITS)
 
 
 def relative(obj, q, p, r):
     orient = q.unsqueeze(-2).expand_as(r)
-    return (quat_rotate_inverse(orient, p - obj.unsqueeze(-2)),
-            quat_mul(quat_conjugate(orient), r))
+    return (
+        quat_rotate_inverse(orient, p - obj.unsqueeze(-2)),
+        quat_mul(quat_conjugate(orient), r),
+    )
 
 
 class future_finger_reference(ObservationV2):
     """Two privileged frames; never part of the student command."""
+
     def _initialize(self, env):
         super()._initialize(env)
-        self.ids = [self.command_manager.motion_body_names.index(name) for name in NAMES]
+        self.ids = [
+            self.command_manager.motion_body_names.index(name) for name in NAMES
+        ]
 
     def compute(self):
         c = self.command_manager
         ix = c._future_frame_idx[:, [0, 2]]
         motion = c.motion
-        p, q = relative(motion.object_pos_w[ix], motion.object_quat_w[ix],
-                        motion._body_pos_w[ix][:, :, self.ids], motion._body_quat_w[ix][:, :, self.ids])
+        p, q = relative(
+            motion.object_pos_w[ix],
+            motion.object_quat_w[ix],
+            motion._body_pos_w[ix][:, :, self.ids],
+            motion._body_quat_w[ix][:, :, self.ids],
+        )
         contact = (motion.contact_label[ix][:, :, self.ids] > 0).float()
-        return torch.cat((p, matrix_from_quat(q)[..., :2].flatten(-2), contact[..., None]), -1).flatten(1)
+        return torch.cat(
+            (p, matrix_from_quat(q)[..., :2].flatten(-2), contact[..., None]), -1
+        ).flatten(1)
 
     def symmetry_transform(self):
         perm = torch.arange(240).view(2, 2, 6, 10).flip(1).flatten()
-        sign = torch.tensor([1., -1., 1., *ROT6_MIRROR, 1.]).repeat(24)
+        sign = torch.tensor([1.0, -1.0, 1.0, *ROT6_MIRROR, 1.0]).repeat(24)
         return SymmetryTransform(perm, sign)
 
 
@@ -52,12 +75,16 @@ def grip_scores(target, actual, label, rotation_dot, force, patch):
     positive = label > 0
     useful = positive.reshape(-1, 2, 6)
     active = useful.any(-1)
-    by_hand = (0.55 * coarse + 0.30 * fine + 0.15 * orientation * coarse).reshape(-1, 2, 6)
+    by_hand = (0.55 * coarse + 0.30 * fine + 0.15 * orientation * coarse).reshape(
+        -1, 2, 6
+    )
     # Track both hands during approach. Once engaged, weight the intended hand
     # and the marked fingers of that hand rather than pooling across the robot.
     weights = 1.0 + 2.0 * useful
     score = (by_hand * weights).sum(-1) / weights.sum(-1)
-    hand_weights = torch.where(active.any(1, keepdim=True), active.float(), torch.ones_like(score))
+    hand_weights = torch.where(
+        active.any(1, keepdim=True), active.float(), torch.ones_like(score)
+    )
     pose = (score * hand_weights).sum(-1) / hand_weights.sum(-1).clamp_min(1)
     valid = torch.isfinite(patch).all(-1) & (force > 1.0)
     patch = torch.nan_to_num(patch)
@@ -80,19 +107,98 @@ class reference_grip(RewardV2):
         c = self.command_manager
         self.ids = [c.motion_body_names.index(name) for name in NAMES]
         self.robot_ids = [c.robot.body_names.index(name) for name in NAMES]
-        self.sensors = [env.scene.sensors[f'hand_obj_{i}'] for i in range(12)]
+        self.sensors = [env.scene.sensors[f"hand_obj_{i}"] for i in range(12)]
 
     def _compute(self):
         c = self.command_manager
         if tuple(c.hand_request.names) != NAMES:
-            raise ValueError('The bank and sensor finger orders disagree')
-        target, q = relative(c.ref_obj_pos_w, c.ref_obj_quat_w,
-                             c.body_pos_w[:, self.ids], c.body_quat_w[:, self.ids])
-        actual, r = relative(c.obj_pos_w, c.obj_quat_w, c.robot_body_pos_w[:, self.robot_ids],
-                             c.robot_body_quat_w[:, self.robot_ids])
+            raise ValueError("The bank and sensor finger orders disagree")
+        target, q = relative(
+            c.ref_obj_pos_w,
+            c.ref_obj_quat_w,
+            c.body_pos_w[:, self.ids],
+            c.body_quat_w[:, self.ids],
+        )
+        actual, r = relative(
+            c.obj_pos_w,
+            c.obj_quat_w,
+            c.robot_body_pos_w[:, self.robot_ids],
+            c.robot_body_quat_w[:, self.robot_ids],
+        )
         patch = torch.stack([s.data.contact_pos_w[:, 0, 0] for s in self.sensors], 1)
-        patch = quat_rotate_inverse(c.obj_quat_w[:, None].expand_as(q), patch - c.obj_pos_w[:, None])
-        force = torch.stack([s.data.force_matrix_w[:, 0, 0] for s in self.sensors], 1).norm(dim=-1)
-        pose, touch = grip_scores(target, actual, c.ref_contact_label[:, self.ids],
-                                  (q * r).sum(-1), force, patch)
+        patch = quat_rotate_inverse(
+            c.obj_quat_w[:, None].expand_as(q), patch - c.obj_pos_w[:, None]
+        )
+        force = torch.stack(
+            [s.data.force_matrix_w[:, 0, 0] for s in self.sensors], 1
+        ).norm(dim=-1)
+        pose, touch = grip_scores(
+            target,
+            actual,
+            c.ref_contact_label[:, self.ids],
+            (q * r).sum(-1),
+            force,
+            patch,
+        )
         return (1 - freedom(c)) * (0.58 * pose + 0.42 * touch)[:, None]
+
+
+class reference_hand_tracking(RewardV2):
+    """Finger pose in each wrist frame, wrist pose in object frame, and load from the table."""
+
+    def _initialize(self, env):
+        super()._initialize(env)
+        c = self.command_manager
+        links = ["left_wrist_yaw_link", "right_wrist_yaw_link", *NAMES]
+        self.ref = [c.motion_body_names.index(n) for n in links]
+        self.sim = [c.robot.body_names.index(n) for n in links]
+        self.filtered = [env.scene.sensors[f"hand_obj_{i}"] for i in range(12)]
+
+    @staticmethod
+    def parts(obj, quat, p, q):
+        w, r = relative(obj, quat, p[:, :2], q[:, :2])
+        # relative() accepts one parent per group.
+        f, u = relative(
+            p[:, :2].reshape(-1, 3),
+            q[:, :2].reshape(-1, 4),
+            p[:, 2:].reshape(-1, 6, 3),
+            q[:, 2:].reshape(-1, 6, 4),
+        )
+        return w, r, f.reshape(-1, 2, 6, 3), u.reshape(-1, 2, 6, 4)
+
+    def _compute(self):
+        c = self.command_manager
+        w, r, f, u = self.parts(
+            c.ref_obj_pos_w,
+            c.ref_obj_quat_w,
+            c.body_pos_w[:, self.ref],
+            c.body_quat_w[:, self.ref],
+        )
+        x, s, g, v = self.parts(
+            c.obj_pos_w,
+            c.obj_quat_w,
+            c.robot_body_pos_w[:, self.sim],
+            c.robot_body_quat_w[:, self.sim],
+        )
+
+        def pos(a, b, std):
+            return torch.exp(-(a - b).square().sum(-1) / std**2)
+
+        def ori(a, b, std):
+            theta = 2 * (a * b).sum(-1).abs().clamp(0, 1).acos()
+            return torch.exp(-theta.square() / std**2)
+
+        wrist = 1.2 * pos(w, x, 0.20) + ori(r, s, 0.40)
+        fingers = 0.3 * (pos(f, g, 0.10) + ori(u, v, 0.40)).mean(-1)
+        goal = (c.ref_contact_label[:, self.ref[2:]] > 0).view(-1, 2, 6)
+        force = torch.stack(
+            [a.data.force_matrix_w[:, 0, 0].norm(dim=-1) for a in self.filtered], 1
+        ).view(-1, 2, 6)
+        # No required grasp direction. A push, an edge grasp or a leg grasp follows the reference.
+        coverage = (goal * (force / 3).clamp(0, 1)).sum(-1) / goal.sum(-1).clamp_min(1)
+        actual = (force > 1).any(-1)
+        hand_match = torch.where(
+            goal.any(-1), 0.5 * actual.float() + 0.5 * coverage, -0.15 * actual.float()
+        )
+        value = (wrist + fingers + 1.5 * hand_match).mean(-1, keepdim=True)
+        return (1.0 - freedom(c)) * value

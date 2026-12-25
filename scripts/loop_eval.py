@@ -1,0 +1,251 @@
+"""Matched first episodes only. Collect the physical feedback before automatic reset."""
+
+import os
+from pathlib import Path
+import numpy as np
+import hydra
+import torch
+import active_adaptation as aa
+from train_ppo import CONFIG_PATH, TrainConfig
+from omegaconf import OmegaConf
+from torchrl.envs.utils import ExplorationType, set_exploration_type
+from active_adaptation.utils.math import quat_rotate_inverse
+
+
+@hydra.main(config_path=str(CONFIG_PATH), config_name="train", version_base=None)
+def evaluate(cfg: TrainConfig):
+    OmegaConf.resolve(cfg)
+    OmegaConf.set_struct(cfg, False)
+    cfg.task.randomization = {}
+    if "goal_success" in cfg.task.termination:
+        del cfg.task.termination.goal_success
+    for obs in cfg.task.observation.policy.values():
+        if "noise_std" in obs:
+            obs.noise_std = 0.0
+    control = cfg.task.input.action.actions[0]
+    control.max_delay = 0
+    control.alpha_range = [0.9, 0.9]
+    cfg.task.observation.mode.hand_request.paired = True
+    aa.init(cfg, auto_rank=True)
+    from active_adaptation.helpers import make_env_policy
+
+    env, policy = make_env_policy(
+        task_cfg=cfg.task,
+        algo_cfg=cfg.algo,
+        seed=cfg.seed,
+        headless=True,
+        device=cfg.device,
+        checkpoint_path=cfg.checkpoint_path,
+        discard_unused_obs=cfg.discard_unused_obs,
+    )
+    env.eval()
+    actor = policy.get_rollout_policy("eval").eval()
+    with torch.inference_mode(), set_exploration_type(ExplorationType.MODE):
+        td = env.reset()
+        c = env.base_env.command_manager
+        r = c.hand_request
+        origin = env.base_env.episode_origin
+        pool = np.load(os.environ["LOOP_EVAL"])
+        if "policy" in pool:
+            assert (
+                Path(str(pool["policy"])).resolve()
+                == Path(cfg.checkpoint_path).resolve()
+            )
+            np.testing.assert_allclose(
+                (c.obj_pos_w - origin).cpu().numpy(),
+                pool["reset_object_pos_w"],
+                atol=1e-4,
+            )
+            np.testing.assert_allclose(
+                (c.robot_anchor_pos_w - origin).cpu().numpy(),
+                pool["reset_root_pos_w"],
+                atol=1e-4,
+            )
+            np.testing.assert_allclose(
+                c.robot_joint_pos[:, c.motion_joint_ids].cpu().numpy(),
+                pool["reset_joint_pos"],
+                atol=1e-4,
+            )
+        k = int(pool["lane"].max()) + 1
+        reset = torch.cat(
+            [
+                c.robot_anchor_pos_w - origin,
+                c.robot_anchor_quat_w,
+                c.robot_joint_pos,
+                c.robot_joint_vel,
+                c.obj_pos_w - origin,
+                c.obj_quat_w,
+                c.goal_target.object_pos_w - origin,
+                c.goal_target.object_quat_w,
+                c.goal_target.root_pos_w - origin,
+                c.goal_target.root_quat_w,
+            ],
+            1,
+        ).reshape(env.num_envs // k, k, -1)
+        assert (reset - reset[:, :1]).abs().max() < 0.0001
+        np.testing.assert_allclose(
+            (c.goal_target.object_pos_w - origin).cpu().numpy(), pool["goal"], atol=1e-4
+        )
+        assert torch.equal(
+            r.choice, torch.arange(env.num_envs, device=r.device) + r.pool_offset
+        )
+        # A future-reference intervention must leave Student3 actions identical.
+        changed = td.clone()
+        for name in ("future", "goal", "supervision"):
+            if name in changed.keys():
+                changed[name] = torch.zeros_like(changed[name]) + 5.0
+        torch.testing.assert_close(
+            actor(td.clone())["action"], actor(changed)["action"], rtol=0, atol=1e-6
+        )
+        print("Student actor future intervention passed", flush=True)
+        done = torch.zeros_like(r.host, dtype=torch.bool)
+        fall = done.clone()
+        start = c.obj_pos_w.clone()
+        goal = c.goal_target.object_pos_w.clone()
+        target = c.goal_target.object_quat_w.clone()
+        dist = (goal - start).norm(dim=-1)
+        vec = (goal - start) / dist[:, None].clamp_min(0.001)
+        frames = []
+        original = r.score
+        # Diagnostic only for older actors. V2 requires matching the requested approach direction.
+        intended = torch.as_tensor(pool["detail"], device=done.device).reshape(
+            env.num_envs, 2, 3, 33
+        )[:, :, -1]
+        wrist_ids = [
+            c.robot.body_names.index(s + "_wrist_yaw_link") for s in ("left", "right")
+        ]
+
+        def recorded_score():
+            result = original()
+            patch = torch.stack([s.data.contact_pos_w[:, 0, 0] for s in r.sensors], 1)
+            force = torch.stack(
+                [s.data.force_matrix_w[:, 0, 0].norm(dim=-1) for s in r.sensors], 1
+            )
+            patch = quat_rotate_inverse(
+                c.obj_quat_w[:, None].expand(-1, 12, -1), patch - c.obj_pos_w[:, None]
+            )
+            gap = (patch.reshape(-1, 2, 6, 3) - r.center[r.choice, :, None]).norm(
+                dim=-1
+            )
+            loaded = force.reshape(-1, 2, 6) > 1.0
+            correct = ((gap <= 0.08) & loaded).any(-1).all(-1)
+            links = quat_rotate_inverse(
+                c.obj_quat_w[:, None].expand(-1, 12, -1),
+                c.robot_body_pos_w[:, r.body] - c.obj_pos_w[:, None],
+            ).reshape(-1, 2, 6, 3)
+            wrists = quat_rotate_inverse(
+                c.obj_quat_w[:, None].expand(-1, 2, -1),
+                c.robot_body_pos_w[:, wrist_ids] - c.obj_pos_w[:, None],
+            )
+            axis = torch.nn.functional.normalize(links.mean(-2) - wrists, dim=-1)
+            aligned = (axis * intended[..., 3:6]).sum(-1) > 0.25
+            shape = (
+                (links - intended[..., 6:24].reshape_as(links)).norm(dim=-1).mean(-1)
+            )
+            faithful = correct & (aligned & (shape < 0.1)).all(-1)
+            d = (c.obj_pos_w - goal).norm(dim=-1)
+            a = 2 * (target * c.obj_quat_w).sum(-1).abs().clamp(0, 1).acos()
+            progress = ((c.obj_pos_w - start) * vec).sum(-1)
+            frame = torch.stack(
+                [
+                    ~done,
+                    r.phase(),
+                    r.hit[:, 0],
+                    correct,
+                    loaded.any(-1).all(-1),
+                    d,
+                    a,
+                    progress,
+                    c.obj_pos_w[:, 2] - start[:, 2],
+                    force.max(1).values,
+                    faithful,
+                ],
+                1,
+            )
+            frames.append(frame)
+            return result
+
+        r.score = recorded_score
+        for step in range(int(env.base_env.max_episode_length.max()) + 4):
+            if step % 100 == 0:
+                print("step", step, "done", int(done.sum()), flush=True)
+            tr, td = env.step_and_maybe_reset(actor(td))
+            for name in ("fall_over", "root_height_below"):
+                fall |= (
+                    ~done & tr["next", "stats", "termination", name].flatten().bool()
+                )
+            done |= tr["next", "done"].flatten()
+            if done.all():
+                break
+        assert done.all() and len(frames) == step + 1
+        live, t, old, correct, both, d, a, proj, dz, force, faithful = torch.stack(
+            frames
+        ).unbind(-1)
+        live = live.bool()
+        window = (t >= -10) & (t <= 20) & live
+
+        def streak(m, n):
+            z = m.float().cumsum(0)
+            return (z - torch.nn.functional.pad(z[:-n], (0, 0, n, 0))) >= n
+
+        event = streak(correct.bool() & window, 3)
+        aligned_event = streak(faithful.bool() & window, 3)
+        after = event.int().cummax(0).values.bool() & live
+        reached = (d <= 0.15) & (a <= 0.4) & live
+        joint = after & reached
+        strict_joint = aligned_event.int().cummax(0).values.bool() & reached
+        strict_hold = streak(strict_joint, 25).any(0) & ~fall
+        stable = streak(joint, 25)
+        idx = live.long().sum(0) - 1
+
+        def last(x):
+            return x.gather(0, idx[None]).squeeze(0)
+
+        useful = (after & both.bool() & (proj >= 0.10)).any(0)
+        progress = ((dist - d) / dist.clamp_min(0.2)).masked_fill(~live, -10).amax(0)
+        result = dict(
+            old_hit=(old.bool() & live).any(0),
+            contact=event.any(0),
+            aligned=aligned_event.any(0),
+            aligned_joint=strict_joint.any(0),
+            aligned_stable=strict_hold,
+            aligned_end=last(streak(strict_joint, 25)) & ~fall,
+            angle_at_closest=a.gather(
+                0, d.masked_fill(~live, 1e4).argmin(0)[None]
+            ).squeeze(0),
+            goal=reached.any(0),
+            joint=joint.any(0),
+            stable=stable.any(0) & ~fall,
+            end_stable=last(stable) & ~fall,
+            useful=useful,
+            fall=fall,
+            min_m=d.masked_fill(~live, 1e4).amin(0),
+            end_m=last(d),
+            end_rad=last(a),
+            lift=dz.masked_fill(~live, -10).amax(0),
+            progress=progress,
+            length=idx + 1,
+            both_ticks=(after & both.bool()).sum(0),
+            peak_force=force.masked_fill(~live, 0).amax(0),
+            initial_m=dist,
+            contact_ticks=(correct.bool() & window).sum(0),
+        )
+        data = {name: v.cpu().numpy() for name, v in result.items()}
+        out = Path(os.environ["LOOP_RESULT"])
+        np.savez(
+            out.with_suffix(".tmp.npz"),
+            **data,
+            host=pool["host"],
+            lane=pool["lane"],
+            checkpoint=str(cfg.checkpoint_path),
+        )
+        out.with_suffix(".tmp.npz").replace(out)
+        print(
+            "Completed",
+            env.num_envs,
+            {key: round(float(v.mean()), 4) for key, v in data.items()},
+        )
+
+
+if __name__ == "__main__":
+    evaluate()

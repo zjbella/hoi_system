@@ -23,10 +23,10 @@ runtime.load_projects = lambda: projects
 sys.path.insert(0, str(root / "src"))
 sys.path.insert(0, str(aa.SCRIPT_PATH))
 import os
+if os.environ.get("LOOP_EVAL"):
+    runpy.run_path(str(root/"scripts/loop_eval.py"),run_name="__main__")
+    raise SystemExit(0)
 if os.environ.get("TEACHER_SAMPLER"):
     runpy.run_path(str(root/"scripts/teacher_native_eval.py"),run_name="__main__")
-    raise SystemExit(0)
-if os.environ.get("EVENT_EVAL"):
-    runpy.run_path(str(root/"scripts/event_eval.py"),run_name="__main__")
     raise SystemExit(0)
 runpy.run_path(str(aa.SCRIPT_PATH / "train_ppo.py"), run_name="__main__")

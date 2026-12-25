@@ -14,7 +14,7 @@ hoi1 = "hoi1"
 hoi1 = "hoi1_learning"
 
 [tool.uv.sources]
-active-adaptation = { path = "/ssd/cv/hoi/active-adaptation", editable = true }
+active-adaptation = { path = "../active-adaptation", editable = true }
 
 [tool.setuptools]
 package-dir = {"" = "src"}

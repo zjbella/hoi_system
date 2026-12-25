@@ -1,0 +1,182 @@
+"""All 210 native motion IDs at a matched reset, with filtered finger contacts."""
+
+import json
+import os
+from pathlib import Path
+
+import active_adaptation as aa
+import hydra
+import numpy as np
+import torch
+from omegaconf import OmegaConf
+from torchrl.envs.utils import ExplorationType, set_exploration_type
+from train_ppo import CONFIG_PATH, TrainConfig
+
+
+@hydra.main(config_path=str(CONFIG_PATH), config_name="train", version_base=None)
+def main(cfg: TrainConfig):
+    OmegaConf.resolve(cfg)
+    OmegaConf.set_struct(cfg, False)
+    cfg.task.randomization = {}
+    cfg.task.observation.mode.hand_request.paired = True
+    cfg.task.reward.object.hand_execution.weight = (
+        1.0  # tracking_only returns zero but drives synchronous metrics
+    )
+    for obs in cfg.task.observation.policy.values():
+        if "noise_std" in obs:
+            obs.noise_std = 0.0
+    cfg.task.input.action.actions[0].max_delay = 0
+    cfg.task.input.action.actions[0].alpha_range = [0.9, 0.9]
+    aa.init(cfg, auto_rank=True)
+    from active_adaptation.helpers import make_env_policy
+
+    env, policy = make_env_policy(
+        task_cfg=cfg.task,
+        algo_cfg=cfg.algo,
+        seed=cfg.seed,
+        headless=True,
+        device=cfg.device,
+        checkpoint_path=cfg.checkpoint_path,
+        discard_unused_obs=cfg.discard_unused_obs,
+    )
+    assert policy.cfg.stage == "teacher" and cfg.task.name == "G1HoiObjTrackV2"
+    env.eval()
+    env.set_seed(cfg.seed)
+    actor = policy.get_rollout_policy("eval").eval()
+    c = env.base_env.command_manager
+    req = c.hand_request
+    assert req.tracking_only and req.paired
+    req.pool_host = torch.arange(len(req.families), device=req.device)
+    req.pool_offset = 0
+    assert len(req.pool_host) == env.num_envs
+    out = Path(os.environ["TEACHER_SAMPLER"])
+    out.mkdir(parents=True, exist_ok=True)
+    with torch.inference_mode(), set_exploration_type(ExplorationType.MODE):
+        td = env.reset()
+        assert (req.host == req.choice).all()
+        start = c.obj_pos_w.clone()
+        dest = c.goal_target.object_pos_w.clone()
+        q = c.goal_target.object_quat_w.clone()
+        host = req.host.clone()
+        limit = env.base_env.max_episode_length.flatten().clone()
+        n = env.num_envs
+        done = torch.zeros(n, device=start.device, dtype=torch.bool)
+        flags = {
+            k: done.clone()
+            for k in (
+                "goal",
+                "pos",
+                "force",
+                "move",
+                "xy",
+                "force_then_xy",
+                "matched_hands",
+                "loaded_motion",
+            )
+        }
+        raw = {
+            "xy_max": start[:, 0].clone().zero_(),
+            "motion_err_sum": start[:, 0].clone().zero_(),
+        }
+        original = req.score
+        finger_ids = [c.motion_body_names.index(a) for a in req.names]
+        assert (host == req.pool_host).all()
+
+        def measure():
+            r = original()
+            shift = c.obj_pos_w - start
+            xy = shift[:, :2].norm(dim=-1)
+            pos = (c.obj_pos_w - dest).norm(dim=-1) <= 0.15
+            force = (
+                torch.stack(
+                    [s.data.force_matrix_w[:, 0, 0].norm(dim=-1) for s in req.sensors],
+                    1,
+                ).amax(1)
+                > 1
+            )
+            active = req.active[host]
+            expected = (c.ref_contact_label[:, finger_ids] > 0).view(-1, 2, 6)
+            f = torch.stack(
+                [s.data.force_matrix_w[:, 0, 0].norm(dim=-1) for s in req.sensors], 1
+            ).reshape(-1, 2, 6)
+            present = ((f > 1) & expected).any(-1)
+            match = (present | ~active).all(-1) & ~done
+            flags["matched_hands"] |= match
+            flags["loaded_motion"] |= match & (shift.norm(dim=-1) >= 0.20)
+            flags["force"] |= force & ~done
+            flags["move"] |= (shift.norm(dim=-1) >= 0.2) & ~done
+            flags["xy"] |= (xy >= 0.2) & ~done
+            flags["force_then_xy"] |= (xy >= 0.2) & flags["force"] & ~done
+            flags["pos"] |= pos & ~done
+            flags["goal"] |= (
+                pos & ((c.obj_quat_w * q).sum(-1).abs() >= np.cos(0.2)) & ~done
+            )
+            raw["xy_max"] = torch.maximum(raw["xy_max"], xy * (~done))
+            raw["motion_err_sum"] += (c.ref_obj_pos_w - c.obj_pos_w).norm(dim=-1) * (
+                ~done
+            )
+            return r
+
+        req.score = measure
+        length = limit.clone().zero_()
+        timeout = done.clone()
+        success = done.clone()
+        print(
+            "sampler",
+            n,
+            "longest",
+            int(limit.max()),
+            "mirrored",
+            int((host >= 210).sum()),
+            flush=True,
+        )
+        for step in range(max(int(limit.max()), cfg.task.max_episode_length)):
+            tr, td = env.step_and_maybe_reset(actor(td))
+            ended = tr["next", "done"].flatten() & ~done
+            stats = tr["next", "stats"]
+            timeout |= (
+                ended & stats["termination", "max_episode_length"].flatten().bool()
+            )
+            success |= ended & stats["success"].flatten().bool()
+            length = torch.where(ended, step + 1, length)
+            done |= ended
+            if step % 100 == 0:
+                print(step, int(done.sum()), flush=True)
+            if done.all():
+                break
+        assert done.all() and torch.equal(timeout, limit == length)
+        assert torch.equal(success, length >= 0.9 * limit)
+        metrics = {"success": success, "timeout": timeout, **flags}
+        report = {}
+        for name, mask in {
+            "all": done,
+            "timeout": timeout,
+            "one_hand": req.active[host].sum(1) == 1,
+            "two_hands": req.active[host].sum(1) == 2,
+            "held_single": req.held[host] & (req.active[host].sum(1) == 1),
+            "held_dual": req.held[host] & req.active[host].all(1),
+        }.items():
+            report[name] = {
+                "n": int(mask.sum()),
+                **{k: int((v & mask).sum()) for k, v in metrics.items()},
+                "xy_max_median": raw["xy_max"][mask].median().item(),
+                "mean_tracking_median": (raw["motion_err_sum"] / length)[mask]
+                .median()
+                .item(),
+            }
+        print(report, flush=True)
+        np.savez_compressed(
+            out / "first.npz",
+            **{
+                k: v.cpu().numpy()
+                for k, v in dict(
+                    host=host, limit=limit, length=length, **metrics, **raw
+                ).items()
+            },
+        )
+        (out / "report.json").write_text(json.dumps(report, indent=2))
+    os._exit(0)
+
+
+if __name__ == "__main__":
+    main()

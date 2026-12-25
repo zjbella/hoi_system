@@ -425,6 +425,9 @@ class goal_conditions_b(ObservationV2[HoiCommands]):
         )
         keep=1.0
         req=getattr(cmd,"hand_request",None)
+        if getattr(req,"program",False) or hasattr(req,"clock"):
+            keep=0.
+            root_pos_b=torch.zeros_like(root_pos_b)
         if getattr(req,"rich",False):
             from .fidelity import progress
             keep=max(0.,1.-progress(req)*2)

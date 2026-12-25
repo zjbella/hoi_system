@@ -32,6 +32,8 @@ class hand_request(ObservationV2):
         tracking_only: bool = False,
         cross_probability: float = 0.0,
         paired: bool = False,
+        program: bool = False,
+        transport: bool = False,
         sampling: str = "fixed",
         flip_probability: float = 0.0,
         arm_points: bool = False,
@@ -75,6 +77,14 @@ class hand_request(ObservationV2):
         if wrist_only and (not arm_points or self.rich or preview or self.legacy):
             raise ValueError(
                 "Wrist-only guidance requires the plain or surface arm condition"
+            )
+        self.program = program
+        self.transport = transport
+        if program and not (
+            arm_points and wrist_only and track_points and not self.rich
+        ):
+            raise ValueError(
+                "The program needs wrist-only guidance and physical patch sensors"
             )
         self.wrist_only = wrist_only
         self.track_points = track_points or os.getenv("CONTACT_AUDIT") == "1"
@@ -120,9 +130,7 @@ class hand_request(ObservationV2):
                     filter_prim_paths_expr=["{ENV_REGEX_NS}/object"],
                     history_length=0,
                     track_contact_points=self.track_points,
-                    max_contact_data_count_per_prim=8
-                    if self.track_points
-                    else 4,
+                    max_contact_data_count_per_prim=8 if self.track_points else 4,
                 ),
             )
 
@@ -284,6 +292,17 @@ class hand_request(ObservationV2):
                 if total == 2 * n:
                     cloud = torch.cat([cloud, cloud.flip(2) * sign], 1)
                 self.detail = fd.describe(cloud.flatten(0, 1), self.center, self.paths)
+            if self.program:
+                from .program import build
+
+                self.program_detail = build(self, b, n, total, fingers, rotation, q)
+                self.run = torch.zeros(
+                    self.num_envs, dtype=torch.long, device=self.device
+                )
+                self.acquired = self.run.bool()
+                self.finished = self.run.bool()
+                self.prev = self.run.float() - 1
+                self.dwell = self.run.clone()
             self.active = self.active.repeat(4, 1)
             encoded = ids.clamp_min(0) + tensor("turn").long() * total
             if total == 2 * n:
@@ -357,7 +376,46 @@ class hand_request(ObservationV2):
             raise ValueError("No nontrivial post-contact goal for some hosts")
         c._goal_table = valid.int().argsort(dim=1, descending=True, stable=True)
         self.eval_goal = c._goal_table[clips, c._goal_counts // 2]
+        if os.getenv("LOOP_EVAL"):
+            assert self.paired and self.arm_points and self.track_points
+            with np.load(os.environ["LOOP_EVAL"]) as pool:
+
+                def tensor(key):
+                    return torch.as_tensor(pool[key], device=self.device)
+
+                self.pool_host = tensor("host").long()
+                self.pool_offset = len(self.center)
+                if "clock" in pool:
+                    self.clock = tensor("clock").long()
+                if self.program:
+                    from .program import canonical
+
+                    self.program_detail = torch.cat(
+                        [
+                            self.program_detail,
+                            canonical(tensor("detail"), tensor("center")),
+                        ]
+                    )
+                assert self.pool_host.shape == (self.num_envs,)
+                if "reset_joint_pos" in pool:
+                    self.external = {
+                        key.removeprefix("reset_"): tensor(key).float()
+                        for key in pool.files
+                        if key.startswith("reset_") or key in ("goal", "quat")
+                    }
+                else:
+                    assert torch.equal(self.eval_goal[self.pool_host], tensor("frame"))
+                attrs = dict(
+                    center=tensor("center"),
+                    paths=tensor("path"),
+                    arm_targets=tensor("arm")[:, :, : self.arm_targets.size(2)],
+                    active=tensor("active"),
+                )
+                for key, value in attrs.items():
+                    assert torch.isfinite(value).all()
+                    setattr(self, key, torch.cat([getattr(self, key), value]))
         self.host = torch.zeros(self.num_envs, dtype=torch.long, device=self.device)
+        self.transport_clock = self.host.clone()
         self.choice = self.host.clone()
         self.other = self.host.clone()
         self.streak = torch.zeros(
@@ -386,6 +444,32 @@ class hand_request(ObservationV2):
             self.labels += ("faithful", "faithful_joint")
         self.counters = torch.zeros(3, 1 + len(self.labels), device=self.device)
         self.records = {}
+        if self.program:
+            self.labels += ("loaded", "stable")
+            self.counters = torch.zeros(3, 1 + len(self.labels), device=self.device)
+            if not self.paired:
+                # Withhold entire families (including mirrored variants) for the V2 pipeline.
+                permitted = (torch.arange(n, device=self.device) // 5 % 5) > 1
+                permitted &= ~self.held[:n]
+                valid = c._valid_clip_ids
+                c._valid_clip_ids = valid[permitted[valid % n]]
+                if self.transport:
+                    c._valid_clip_ids = c._valid_clip_ids[
+                        self.active[c._valid_clip_ids].all(-1)
+                    ]
+                # Train donors exclude reserved diagnostic and test families.
+                donor_ok = permitted[self.donors % n] & (
+                    torch.arange(self.donors.size(1), device=self.device)
+                    < self.count[:, None]
+                )
+                self.donors = self.donors.gather(
+                    1, donor_ok.int().argsort(1, descending=True)
+                )
+                self.count = donor_ok.sum(1)
+                if self.transport and os.getenv("TRAIN_REPLAY"):
+                    from .program import install_feedback
+
+                    install_feedback(self, os.environ["TRAIN_REPLAY"])
         if self.rich:
             self.strict = torch.zeros_like(self.hit[:, 0])
             self.finished = self.strict.clone()
@@ -394,6 +478,12 @@ class hand_request(ObservationV2):
 
     def reset(self, env_ids, tensordict):
         h = self.bank.sample_for_reference(self.command_manager.clip_ids[env_ids])
+        if self.program:
+            self.run[env_ids] = 0
+            self.dwell[env_ids] = 0
+            self.finished[env_ids] = False
+            self.acquired[env_ids] = False
+            self.prev[env_ids] = -1
         if self.rich:
             self.strict[env_ids] = False
             self.finished[env_ids] = False
@@ -407,16 +497,34 @@ class hand_request(ObservationV2):
         if self.paired:
             cross = env_ids % 3 == 2
             d = self.pair_donor[h]
+            if hasattr(self, "pool_host"):
+                cross = torch.ones_like(cross)
+                d = env_ids + self.pool_offset
         else:
             rand = torch.rand(2, len(h), device=self.device)
             d = self.donors[h, (self.count[h] * rand[1]).long()]
             prob = self.uniform_cross[h] if self.sampling == "uniform" else self.prob
-            cross = rand[0] < prob
+            if self.program:
+                prob = prob * min(1.0, self.ticks / (0.35 * self.budget))
+            cross = (rand[0] < prob) & (self.count[h] > 0)
         if getattr(self, "label_probe", False):
             cross = torch.zeros_like(cross)
         self.host[env_ids] = h
+        if self.transport and not self.paired:
+            # Decouple the trigger from A: interpolate towards a task clock with bounded jitter.
+            u = min(1.0, self.ticks / (0.4 * self.budget))
+            proposal = 165 + torch.randint(-15, 16, (len(h),), device=self.device)
+            self.transport_clock[env_ids] = torch.lerp(
+                self.event[h].float(), proposal.float(), u
+            ).long()
         self.choice[env_ids] = torch.where(cross, d, h)
         self.other[env_ids] = torch.where(cross, h, d)
+        if hasattr(self, "feedback_row"):
+            j = self.feedback_row[env_ids]
+            self.choice[env_ids] = torch.where(
+                j >= 0, j + self.feedback_start, self.choice[env_ids]
+            )
+            self.other[env_ids] = torch.where(j >= 0, h, self.other[env_ids])
         if hasattr(self, "disabled"):
             self.disabled[env_ids] = False
             self.violated[env_ids] = False
@@ -447,6 +555,10 @@ class hand_request(ObservationV2):
         self.joint[env_ids] = False
 
     def phase(self):
+        if self.transport and not self.paired:
+            return self.env.episode_length_buf.flatten() - self.transport_clock
+        if hasattr(self, "clock"):
+            return self.env.episode_length_buf.flatten() - self.clock
         return self.command_manager.time_steps - self.event[self.host]
 
     def conflict(self):
@@ -490,6 +602,10 @@ class hand_request(ObservationV2):
             # Label-only probes must preserve all continuous inputs.
             hint = self.facing[k] * self.active[k, :, None, None]
             obs = torch.cat((obs, hint.flatten(1)), 1)
+        if self.program:
+            from .program import command
+
+            obs = torch.cat((obs, command(self.program_detail[k], requested)), 1)
         return obs
 
     def preview_condition(self, k):
@@ -531,6 +647,12 @@ class hand_request(ObservationV2):
                 range(start, start + 6)
             )
             signs += [1.0, -1.0, 1.0] * 4
+        if self.program:
+            start = len(indices)
+            indices += list(range(start + 90, start + 180)) + list(
+                range(start, start + 90)
+            )
+            signs += ([1.0, -1.0, 1.0] * 8 + [1.0] * 6) * 6
         return SymmetryTransform(torch.tensor(indices), torch.tensor(signs))
 
     def score(self):
@@ -571,6 +693,10 @@ class hand_request(ObservationV2):
         self.joint |= self.hit[:, 0] & goal
         # Score against the physical hand geometry and filtered table force.
         enabled = active[:, 0]
+        if self.program and not self.tracking_only:
+            from .program import score
+
+            return score(self, pos, touched, enabled, window, rel, goal)
         dist = gap[:, 0].amin(-1)
         approach = ((rel + 45) / 35.0).clamp(0, 1) * (rel <= 20)
         proximity = (torch.exp(-dist / 0.16) * enabled).sum(-1) / enabled.sum(-1)
@@ -659,6 +785,8 @@ class hand_request(ObservationV2):
         return (reward + self.hit[:, 0] * goal)[:, None]
 
     def finish(self, ids):
+        if hasattr(self, "pool_host"):
+            return
         c = self.command_manager
         h = self.host[ids]
         k = self.choice[ids]
@@ -702,6 +830,11 @@ class hand_request(ObservationV2):
             ],
             1,
         ).float()
+        if self.program:
+            vals = torch.cat(
+                [vals, self.acquired[ids, None], (self.finished[ids] & safe)[:, None]],
+                1,
+            )
         bucket = torch.where(self.disabled[ids].any(-1), 2, cross.long())
         self.counters.index_add_(0, bucket, vals)
         if self.paired:

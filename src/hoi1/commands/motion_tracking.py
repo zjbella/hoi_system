@@ -411,13 +411,25 @@ class HoiCommands(CommandV2):
 
         request = getattr(self, "hand_request", None)
         if request is not None and request.paired:
-            self.clip_ids[env_ids] = env_ids // 3
-            self.local_ids[env_ids] = request.eval_goal[env_ids // 3]
+            self.clip_ids[env_ids] = request.pool_host[env_ids] if hasattr(request, "pool_host") else env_ids // 3
+            self.local_ids[env_ids] = request.eval_goal[self.clip_ids[env_ids]]
         else:
             self._sample_goal_frames(env_ids)
+        transport=getattr(request,"transport",False) and not request.paired
+        if transport:
+            from ..program import sample
+            u=sample(request,self,env_ids)
         self._set_goal_target(env_ids)
+        if transport:
+            # Bounded, initially small perturbations preserve the support surface.
+            perturb=(torch.rand(n,2,device=self.device)*2-1)*(.12*u)
+            self.goal_target.object_pos_w[env_ids,:2]+=perturb
 
         horizon = torch.ceil((self.local_ids[env_ids] + 1).float() * self.horizon_multiplier).long()
+        if transport:
+            horizon=torch.full_like(horizon,430)
+        if hasattr(request, "pool_host") and not request.tracking_only:
+            horizon = torch.full_like(horizon,430) if hasattr(request,"clock") else horizon + 50
         self.env.max_episode_length[env_ids] = horizon.unsqueeze(-1)
 
         (
@@ -456,6 +468,28 @@ class HoiCommands(CommandV2):
 
         root_lin_vel = torch.zeros(n, 3, device=self.device)
         root_ang_vel = torch.zeros(n, 3, device=self.device)
+
+        if hasattr(request, "external"):
+            # External reset and goal. No kinematic state or target from the metadata slot survives.
+            state = request.external
+            origin = self.env.episode_origin[env_ids]
+            anchor_pos = state["root_pos_w"][env_ids]+origin
+            anchor_quat = state["root_quat_w"][env_ids]
+            joint_pos, joint_vel = state["joint_pos"][env_ids], state["joint_vel"][env_ids]
+            root_lin_vel = state["root_lin_vel_w"][env_ids]
+            root_ang_vel = state["root_ang_vel_w"][env_ids]
+            obj_pos = state["object_pos_w"][env_ids]+origin
+            obj_quat = state["object_quat_w"][env_ids]
+            obj_lin_vel = state["object_lin_vel_w"][env_ids]
+            obj_ang_vel = state["object_ang_vel_w"][env_ids]
+            target = self.goal_target
+            target.object_initial_pos_w[env_ids] = obj_pos
+            target.object_initial_quat_w[env_ids] = obj_quat
+            target.object_pos_w[env_ids] = state["goal"][env_ids]+origin
+            target.object_quat_w[env_ids] = state["quat"][env_ids]
+            target.root_pos_w[env_ids] = anchor_pos
+            target.root_quat_w[env_ids] = anchor_quat
+            target.contact[env_ids] = 0
 
         self.robot.write_root_state_to_sim(
             torch.cat([anchor_pos, anchor_quat, root_lin_vel, root_ang_vel], dim=-1),
