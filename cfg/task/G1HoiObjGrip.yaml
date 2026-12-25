@@ -1,0 +1,31 @@
+# @package task
+defaults:
+  - G1HoiObj
+  - _self_
+name: G1HoiObjGrip
+
+# Dense original reference, no held 10 Hz generated target and no bonus for
+# passing through a goal with the wrong grasp. Preserve original goal inputs.
+observation:
+  future:
+    future_finger_reference: {}
+  mode:
+    hand_request:
+      tracking_only: true
+      track_points: true
+reward:
+  object:
+    generated_state_tracking: {weight: 0.0}
+    goal_success_bonus: {weight: 0.0}
+    contact_reward: {weight: 0.0}
+    motion_hand_obj_relative_pos_error_exp: {weight: 0.0}
+    reference_grip: {weight: 8.0}
+termination:
+  bad_contact:
+    table_only: true
+    max_lost_frames: 15
+randomization:
+  fingers_materials_isaac:
+    static_friction_range: [0.8, 1.2]
+    dynamic_friction_range: [0.5, 0.8]
+    restitution_range: [0.0, 0.05]

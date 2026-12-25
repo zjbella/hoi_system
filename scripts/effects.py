@@ -41,7 +41,9 @@ def mesh_corners(path="data/objects/smalltable/smalltable.obj"):
     return np.asarray(
         [
             [float(v) for v in line.split()[1:4]]
-            for line in (Path(__file__).resolve().parents[1] / path).read_text().splitlines()
+            for line in (Path(__file__).resolve().parents[1] / path)
+            .read_text()
+            .splitlines()
             if line.startswith("v ")
         ],
         dtype=np.float32,
@@ -94,6 +96,32 @@ def streak(m, n):
     return torch.nn.functional.pad(c[n:] - c[:-n] >= n, (0, 0, n - 1, 0))
 
 
+def first_grasp(live, both, correct, faithful, event, phase):
+    """First bilateral load vs first request, without imposing the clock twice."""
+    frames = torch.arange(len(live), device=live.device)[:, None]
+
+    def first(mask):
+        return torch.where(mask, frames, len(live) + 10).amin(0)
+
+    tick = first(streak(live & both.bool(), 3))
+    region = first(streak(live & correct.bool(), 3))
+    aligned = first(streak(live & faithful.bool(), 3))
+    found = tick < len(live)
+    first_phase = phase.gather(0, tick.clamp_max(len(live) - 1)[None])[0]
+    early = found & (first_phase < -10)
+    early_ok = early & (region <= tick + 5)
+    return {
+        "first_loaded_tick": torch.where(found, tick + 1, -1),
+        "first_phase": torch.where(found, first_phase, -1000.0),
+        "first_region": found & (region <= tick + 5),
+        "first_aligned": found & (aligned <= tick + 5),
+        "early_matched": early_ok,
+        "early_other": early & ~early_ok,
+        "other_then_requested": found & (region > tick + 5) & event.any(0),
+        "first_in_window": found & (first_phase >= -10) & (first_phase <= 20),
+    }
+
+
 def physical_metrics(
     start, goal, state, live, event, aligned, both, fall, phase, mass, vertices
 ):
@@ -138,7 +166,29 @@ def physical_metrics(
         return v.masked_fill(~mask, -1e4).amax(0).clamp_min(0)
 
     initial_angle = 2 * (start[:, 3:] * goal[:, 3:]).sum(-1).abs().clamp(0, 1).acos()
+    # Distinguish first loaded grasp from a late brush after moving the tabletop.
+    first_load = streak(on, 3)
+    frame_limit = torch.full_like(sample, live.shape[0] + 1)
+    onset = torch.where(first_load, sample, frame_limit).amin(0)
+    match = torch.where(event, sample, frame_limit).amin(0)
+    pre_motion = peak(movement.norm(dim=-1), live & (sample < match - 2))
+    # Allow 100 ms of settling while both hands come into contact.
+    prior_wrong = (onset + 5 < match) & event.any(0)
+    clean = aligned.any(0) & ~prior_wrong & (pre_motion <= 0.05)
+    strict_pos = (distance <= 0.15) & (err <= 0.40)
     out = {
+        "precontact_motion": pre_motion,
+        "prior_loaded": prior_wrong,
+        "clean_contact": clean,
+        "clean_joint": clean & (strict_pos & hard).any(0) & ~fall,
+        "clean_hold": clean & streak(strict_pos & hard, 25).any(0) & ~fall,
+        "clean_partial": clean & streak(adequate & hard, 10).any(0) & ~fall,
+        "height_only": lifted
+        & streak(contact & on & (bottom >= 0.70 * dst_bottom), 10).any(0)
+        & ~fall,
+        "raise_fraction": torch.where(
+            lifted, sustained(contact & on) / dst_bottom.clamp_min(0.12), 0
+        ),
         "mass_kg": mass,
         "initial_angle": initial_angle,
         "clearance_goal": dst_bottom,
@@ -242,3 +292,27 @@ class Trace:
             rows=rows,
             **{k: np.asarray(v)[rows] for k, v in extras.items()},
         )
+
+
+def extract_responses(snapshots, live, both):
+    """Compact physical clips at FIRST bilateral load, even if outside the request window.
+
+    Preserve per-hand action supervision separately from these traces. No reward or
+    future robot state is consumed at deployment. The contact index 9 is the FIRST
+    tick of the three-frame bilateral run. It need not be the scheduled cue.
+    """
+    t, n = live.shape
+    run = streak(both.bool() & live, 3)
+    col = torch.arange(n, device=live.device)
+    tick = run.float().argmax(0) - 2
+    knots = tick[:, None] + torch.arange(-45, 16, 5, device=live.device)
+    valid = run.any(0) & (tick >= 45) & (tick + 15 < live.sum(0))
+    x = torch.stack(snapshots)[knots.clamp(0, t - 1), col[:, None]]
+    x[~valid] = 0
+    x[~valid, :, 3] = 1
+    x[~valid, :, 63] = 1
+    return {
+        "motion": x,
+        "motion_valid": valid,
+        "first_touch_tick": torch.where(run.any(0), tick + 1, -1),
+    }

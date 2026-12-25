@@ -110,20 +110,41 @@ def legacy(mode):
         )
 
 
-def shot(state, az, side):
+def shot(state, az, side, g=None):
     cam.azimuth = az
     cam.elevation = -17
     rt.follow(state)
-    main = Image.fromarray(rt.render(state).copy())
+    main = Image.fromarray(rt.render(state, g).copy())
     cam.distance = 1.05
     cam.lookat[:] = state[60:63]
-    cam.azimuth = az + side
+    if g is None:
+        cam.azimuth = az + side
+    else:
+        # Table-to-robot line changes during transport; keep the hands visible
+        # from the object side rather than looking through the robot's back.
+        base = np.degrees(np.arctan2(*(state[:2] - state[60:62])[::-1]))
+        cam.azimuth = base + 24
     cam.elevation = -10
     detail = Image.fromarray(rt.render(state).copy()).crop((0, 74, W, 322))
     return main, detail
 
 
-def render(path, cases, step=2):
+def clearance(v):
+    R = np.empty(9, dtype=float)
+    m.mju_quat2Mat(R, v[63:67].astype(float))
+    return (vertices @ R.reshape(3, 3)[2]).min() + v[62]
+
+
+vertices = np.asarray(
+    [
+        [float(x) for x in r.split()[1:4]]
+        for r in rt.table.read_text().splitlines()
+        if r.startswith("v ")
+    ]
+)
+
+
+def render(path, cases, step=2, show_goal=False):
     scenes = list(cases)
     bar = 94
     height = bar + H + 252 + 62
@@ -162,7 +183,7 @@ def render(path, cases, step=2):
                     )
                     draw.text(
                         (n * W - 18, 11),
-                        f"t {t / 50:4.2f} s    |    touch {clock / 50:.2f} s",
+                        f"t {t / 50:4.2f} s    |    cue {clock / 50:.2f} s",
                         anchor="ra",
                         font=mono,
                         fill="#CCD8EB",
@@ -182,7 +203,10 @@ def render(path, cases, step=2):
                                 if pairs["active"][i].all()
                                 else (-65 if pairs["active"][i, 1] else -164)
                             )
-                            cache[j] = (pos, *shot(v, az, side))
+                            cache[j] = (
+                                pos,
+                                *shot(v, az, side, g if show_goal else None),
+                            )
                         _, main, detail = cache[j]
                         image.paste(main, (shift, bar))
                         image.paste(detail, (shift, bar + H + 4))
@@ -206,10 +230,15 @@ def render(path, cases, step=2):
                             )
                         dist = np.linalg.norm(v[60:63] - g[:3])
                         angle = 2 * np.arccos(np.clip(abs(v[63:67] @ g[3:]), 0, 1))
-                        lift = v[62] - x[0, 62]
+                        lift = (
+                            clearance(v) - clearance(x[0])
+                            if show_goal
+                            else v[62] - x[0, 62]
+                        )
+                        label = "minZ" if show_goal else "dz"
                         draw.text(
                             (shift + 14, height - 41),
-                            f"Err {dist * 100:5.1f} cm   {np.degrees(angle):5.1f} deg    dz {lift * 100:+5.1f} cm",
+                            f"Err {dist * 100:5.1f} cm   {np.degrees(angle):5.1f} deg  {label} {lift * 100:+5.1f} cm",
                             font=mono,
                             fill="#88EEC4"
                             if (dist <= 0.15 and angle <= 0.4)
@@ -219,13 +248,13 @@ def render(path, cases, step=2):
                     frames += 1
                 table.append(
                     {
-                        "host": i,
+                        "host": int(i),
                         "name": str(names[i]),
                         "note": note,
                         "titles": titles,
                         "start": first / fps,
                         "seconds": (frames - first) / fps,
-                        "event": clock / 50,
+                        "event": float(clock / 50),
                         "lengths": [len(x) - 1 for x, _ in lanes],
                     }
                 )

@@ -3,19 +3,32 @@ set -eo pipefail
 source "$(dirname "$0")/env.sh"
 d=$(realpath "${1:?pool directory}")
 mode=${2:-wrist}
+stage=student3
 export LOOP_EVAL="$d/pool.npz" LOOP_RESULT="$d/$mode.npz" RUN_DIR="$d/hydra_$mode"
 args=(+task.observation.mode.hand_request.arm_points=true +task.observation.mode.hand_request.track_points=true)
 case "$mode" in
 wrist) ckpt=../hoi_bank/outputs/extend_bc_wrist/final.pt;;
 surface) ckpt=../hoi_bank/outputs/fidelity/Surface15/final.pt
 args+=(+task.observation.mode.hand_request.wrist_only=true +task.observation.mode.hand_request.surface_mode=reward);;
-program)
- ckpt=${POLICY:?set POLICY to a Student3 Transport checkpoint}
+program|student1|student2)
+ ckpt=${POLICY:?set POLICY to the matching checkpoint}
+ if [[ $mode != program ]];then stage=$mode; fi
+ export TRAIN_REPLAY=off
  args=("+task.observation.mode.hand_request.command_dim=${PROGRAM_DIM:-195}" task=G1HoiObjTransport algo.tracking_prior=true algo.gru_reads_mode=true 'algo.condition_keys=[longterm,mode]'
-       algo.goal_only_ppo=true '~task.observation.extero.object_goal_progress' '~task.observation.extero.target_pos_b'
-       '~task.observation.extero.target_rot_b' '~task.termination.goal_success');;
+       '~task.observation.extero.object_goal_progress' '~task.observation.extero.target_pos_b'
+       '~task.observation.extero.target_rot_b' '~task.termination.goal_success')
+ if [[ $stage == student3 ]];then args+=(algo.goal_only_ppo=true); fi;;
 *) echo "Unknown actor"; exit 1;;
 esac
 N=$(python -c 'import numpy as n,os; print(len(n.load(os.environ["LOOP_EVAL"])["host"]))')
-bash scripts/train_minimal_stage.sh student3 "$(realpath "$ckpt")" task.num_envs="$N" algo.use_ddp=false wandb.mode=offline eval=false "${args[@]}"
+audit="$d/${mode}_physics_errors.log"
+: >"$audit"
+bash scripts/train_minimal_stage.sh "$stage" "$(realpath "$ckpt")" task.num_envs="$N" algo.use_ddp=false wandb.mode=offline eval=false "${args[@]}" \
+  ++task.sim.physx.gpu_max_rigid_patch_count=524288 2>&1 | \
+  awk -v path="$audit" '{print;fflush(); if($0~/[Pp]hys[Xx] error:|[Bb]uffer overflow|[Dd]ropping contacts/){print >path;fflush(path)}}'
+if test -s "$audit";then
+  echo "Physics capacity error; invalidating this evaluation" >&2
+  test ! -e "$LOOP_RESULT" || mv "$LOOP_RESULT" "$LOOP_RESULT.invalid"
+  exit 2
+fi
 test -s "$LOOP_RESULT"

@@ -43,6 +43,7 @@ def main(cfg: TrainConfig):
     assert policy.cfg.stage == "teacher" and cfg.task.name in (
         "G1HoiObjTrackV2",
         "G1HoiObjTrackOpposition",
+        "G1HoiObjGrip",
     )
     env.eval()
     env.set_seed(cfg.seed)
@@ -90,7 +91,10 @@ def main(cfg: TrainConfig):
             if os.getenv("RECORD") == "test":
                 ids = ids[
                     torch.as_tensor(
-                        np.load(Path(__file__).resolve().parents[1] / "outputs/reference_pairs.npz")["held"],
+                        np.load(
+                            Path(__file__).resolve().parents[1]
+                            / "outputs/reference_pairs.npz"
+                        )["held"],
                         device=host.device,
                     )
                 ]

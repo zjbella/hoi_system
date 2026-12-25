@@ -57,13 +57,43 @@ order = None
 ren = None
 
 
-def render(v):
+def target_outline(geom, g):
+    # Outline of goal tabletop and legs. Uses simulator wxyz pose, not the reference.
+    R = np.empty(9, dtype=float)
+    m.mju_quat2Mat(R, g[3:].astype(float))
+    pts = np.array(
+        [[-0.177, -0.184, 0], [0.179, -0.184, 0], [0.179, 0.183, 0], [-0.177, 0.183, 0]]
+    )
+    xyz = np.concatenate([pts, pts - [0, 0, 0.351]], 0) @ R.reshape(3, 3).T + g[:3]
+    for j in range(4):
+        for k in ((j + 1) % 4, j + 4):
+            seg = geom.geoms[geom.ngeom]
+            rgba = (
+                [0.22, 0.91, 0.97, 0.66]
+                if (j, k) != (0, 1)
+                else [0.94, 0.76, 0.12, 0.9]
+            )
+            m.mjv_initGeom(
+                seg,
+                m.mjtGeom.mjGEOM_CAPSULE,
+                np.zeros(3),
+                np.zeros(3),
+                np.eye(3).flatten(),
+                np.array(rgba, dtype=np.float32),
+            )
+            m.mjv_connector(seg, m.mjtGeom.mjGEOM_CAPSULE, 0.0035, xyz[j], xyz[k])
+            geom.ngeom += 1
+
+
+def render(v, g=None):
     d.qpos[:7] = v[:7]
     d.qpos[order] = v[7:60]
     d.mocap_pos[0] = v[60:63]
     d.mocap_quat[0] = v[63:67]
     m.mj_forward(model, d)
     ren.update_scene(d, camera=cam)
+    if g is not None:
+        target_outline(ren.scene, g)
     return ren.render()
 
 

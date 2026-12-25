@@ -107,6 +107,7 @@ def evaluate(cfg: TrainConfig):
             r.choice, torch.arange(env.num_envs, device=r.device) + r.pool_offset
         )
         # A future-reference intervention must leave Student3 actions identical.
+        pool_dim = td["mode"].shape[-1]
         changed = td.clone()
         for name in ("future", "goal", "supervision"):
             if name in changed:
@@ -125,6 +126,8 @@ def evaluate(cfg: TrainConfig):
         start_pose = torch.cat([start, c.obj_quat_w.clone()], 1)
         goal_pose = torch.cat([goal, target], 1)
         poses = []
+        collect = os.getenv("COLLECT_CLIPS", "0") == "1"
+        snapshots = []
         frames = []
         recorder = None
         if os.getenv("RECORD"):
@@ -132,10 +135,16 @@ def evaluate(cfg: TrainConfig):
             rows = np.arange(len(done))
             if which == "test":
                 rows = rows[pool["split"] == 2]
+            elif which == "nominal":
+                rows = rows[
+                    (pool["split"] == 2)
+                    & (pool["mass_ratio"] == 1)
+                    & (pool["goal_id"] < 2)
+                ]
             elif which == "film":
                 rows = rows[pool["film"].astype(bool)]
             elif which != "all":
-                raise ValueError("RECORD must be test, film or all")
+                raise ValueError("RECORD must be nominal, test, film or all")
             assert len(rows) > 0
             recorder = effects.Trace(
                 Path(os.environ["LOOP_RESULT"]).with_suffix(".trace.npz"),
@@ -143,6 +152,16 @@ def evaluate(cfg: TrainConfig):
                 origin,
                 torch.as_tensor(rows, device=done.device),
             )
+        a_b_controls = "donor" in pool and k >= 2
+        alternate = []
+        if a_b_controls:
+            controls = torch.as_tensor(pool["center"], device=done.device).reshape(
+                -1, k, 2, 3
+            )
+            alternate_center = controls[:, [1, 0]].reshape(-1, 2, 2, 3)
+            other_center = controls[:, 0:1].expand(-1, k, 2, 3).clone()
+            other_center[:, :2] = alternate_center
+            other_center = other_center.reshape(-1, 2, 3)
         original = r.score
         # Diagnostic only for older actors. V2 requires matching the requested approach direction.
         intended = torch.as_tensor(pool["detail"], device=done.device).reshape(
@@ -162,6 +181,8 @@ def evaluate(cfg: TrainConfig):
             poses.append(
                 torch.cat([c.obj_pos_w - origin, c.obj_quat_w, -normals.sum(1)], 1)
             )
+            if collect:
+                snapshots.append(effects.snapshot(c, origin))
             if recorder is not None:
                 recorder.append(c, origin, force)
             patch = quat_rotate_inverse(
@@ -172,6 +193,11 @@ def evaluate(cfg: TrainConfig):
             )
             loaded = force.reshape(-1, 2, 6) > 1.0
             correct = ((gap <= 0.08) & loaded).any(-1).all(-1)
+            if a_b_controls:
+                other_gap = (
+                    patch.reshape(-1, 2, 6, 3) - other_center[:, :, None]
+                ).norm(dim=-1)
+                alternate.append(((other_gap <= 0.08) & loaded).any(-1).all(-1))
             links = quat_rotate_inverse(
                 c.obj_quat_w[:, None].expand(-1, 12, -1),
                 c.robot_body_pos_w[:, r.body] - c.obj_pos_w[:, None],
@@ -291,6 +317,18 @@ def evaluate(cfg: TrainConfig):
                 torch.as_tensor(effects.mesh_corners(), device=done.device),
             )
         )
+        result.update(effects.first_grasp(live, both, correct, faithful, event, t))
+        if a_b_controls:
+            # Native is tested against B. B and every generated candidate are tested against A.
+            other = streak(torch.stack(alternate) & window, 3).any(0)
+            result.update(
+                alternate=other,
+                exclusive=result["contact"] & ~other,
+                exclusive_joint=result["joint"] & ~other,
+                exclusive_clean=result["clean_contact"] & ~other,
+            )
+        for key in ("joint", "partial", "stable"):
+            result["first_" + key] = result["first_region"] & result[key] & ~fall
         data = {name: v.cpu().numpy() for name, v in result.items()}
         assert all(np.isfinite(v).all() for v in data.values())
         if recorder is not None:
@@ -312,12 +350,30 @@ def evaluate(cfg: TrainConfig):
                 },
             )
         out = Path(os.environ["LOOP_RESULT"])
+        if collect:
+            info = effects.extract_responses(snapshots, live, both)
+            # Keep training-only clips in a separate file. Never fit a motion basis
+            # on validation or held-out scene trajectories.
+            fit = np.flatnonzero(pool["split"] == 0)
+            noncontrol = (
+                (pool["lane"][fit] >= 2)
+                if "donor" in pool
+                else np.ones(len(fit), dtype=bool)
+            )
+            fit = fit[noncontrol]
+            np.savez_compressed(
+                out.with_suffix(".motions.npz"),
+                rows=fit,
+                **{k: v[fit].cpu().numpy() for k, v in info.items()},
+            )
         np.savez(
             out.with_suffix(".tmp.npz"),
             **data,
             host=pool["host"],
             lane=pool["lane"],
             checkpoint=str(cfg.checkpoint_path),
+            physics=c.physics,
+            command_dim=int(pool_dim),
         )
         out.with_suffix(".tmp.npz").replace(out)
         print(
