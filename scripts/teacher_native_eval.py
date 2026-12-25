@@ -153,6 +153,12 @@ def main(cfg: TrainConfig):
             - origin[:, None],
             "label0": c.ref_contact_label[:, finger_ids].clone(),
             "body_order": finger_ids,
+            "onset": req.onset[host].clone(),
+            "checkpoint": str(Path(cfg.checkpoint_path).resolve()),
+            "mass": c.object.root_physx_view.get_masses().clone(),
+            "inertia": c.object.root_physx_view.get_inertias().clone(),
+            "table_material": c.object.root_physx_view.get_material_properties().clone(),
+            "robot_material": c.robot.root_physx_view.get_material_properties().clone(),
         }
 
         def measure():

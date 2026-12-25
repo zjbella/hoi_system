@@ -20,6 +20,12 @@ program|student1|student2)
  if [[ $stage == student3 ]];then args+=(algo.goal_only_ppo=true); fi;;
 *) echo "Unknown actor"; exit 1;;
 esac
+if [[ ${ALIGNED_NATIVE:-0} == 1 ]];then
+  args+=(+task.command.reference_reset=true)
+  if [[ $mode == program || $mode == student1 || $mode == student2 ]];then
+    args+=(task.observation.mode.hand_request.transport=false task.observation.mode.hand_request.effects_curriculum=false)
+  fi
+fi
 N=$(python -c 'import numpy as n,os; print(len(n.load(os.environ["LOOP_EVAL"])["host"]))')
 audit="$d/${mode}_physics_errors.log"
 : >"$audit"

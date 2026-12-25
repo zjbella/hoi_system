@@ -1,0 +1,9 @@
+# @package task
+defaults:
+  - G1HoiObjTrackV2
+  - _self_
+name: G1HoiObjTrackNative
+reward:
+  object:
+    reference_hand_tracking: {weight: 1.0, pose_only: true}
+    reference_opposition: {weight: 2.0, strict_load: true}

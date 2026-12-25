@@ -228,6 +228,9 @@ class hand_request(ObservationV2):
             c._valid_clip_ids = valid[(valid % n // 5 % 5) > 1]
         self.host = torch.zeros(self.num_envs, dtype=torch.long, device=self.device)
         self.choice = self.host
+        self.labels = ("end_pose", "end_moved", "single_cue", "full_length")
+        self.counters = torch.zeros(3, 1 + len(self.labels), device=self.device)
+        self.initial_draw = False
         self.zero = torch.zeros(self.num_envs, self.command_dim, device=self.device)
         print(
             "Reference-only tracking: eligible IDs",
@@ -589,7 +592,34 @@ class hand_request(ObservationV2):
 
     def reset(self, env_ids, tensordict):
         if self.native_only:
-            self.host[env_ids] = self.command_manager.clip_ids[env_ids]
+            c = self.command_manager
+            self.host[env_ids] = c.clip_ids[env_ids]
+            if (
+                not self.initial_draw
+                and not self.paired
+                and len(env_ids) == self.num_envs
+                and os.getenv("RUN_DIR")
+            ):
+                from pathlib import Path
+
+                h = self.host
+                assert torch.isin(h, c._valid_clip_ids).all()
+                assert torch.equal(c.local_ids, self.env.max_episode_length.flatten())
+                draw = dict(
+                    valid=c._valid_clip_ids,
+                    host=h,
+                    goal=c.local_ids,
+                    onset=self.onset[h],
+                    event=self.event[h],
+                    active=self.active[h],
+                )
+                save = Path(os.environ["RUN_DIR"]) / (
+                    "sampled_rank" + os.getenv("RANK", "0") + ".npz"
+                )
+                np.savez_compressed(
+                    save, **{k: v.cpu().numpy() for k, v in draw.items()}
+                )
+                self.initial_draw = True
             return
         h = self.bank.sample_for_reference(self.command_manager.clip_ids[env_ids])
         if self.program:
@@ -930,9 +960,27 @@ class hand_request(ObservationV2):
         return (reward + self.hit[:, 0] * goal)[:, None]
 
     def finish(self, ids):
-        if self.native_only:
-            return
         if hasattr(self, "pool_host"):
+            return
+        if self.native_only:
+            c = self.command_manager
+            target = c.goal_target
+            p = c.obj_pos_w[ids]
+            moved = (p - target.object_initial_pos_w[ids]).norm(dim=1) >= 0.20
+            goal = ((p - target.object_pos_w[ids]).norm(dim=1) <= 0.15) & (
+                (c.obj_quat_w[ids] * target.object_quat_w[ids]).sum(1).abs()
+                >= np.cos(0.2)
+            )
+            single = self.active[self.host[ids]].sum(-1) == 1
+            full = (
+                self.env.episode_length_buf[ids].flatten()
+                >= self.env.max_episode_length[ids].flatten()
+            )
+            self.counters[0] += (
+                torch.stack([torch.ones_like(goal), goal, moved, single, full], dim=1)
+                .float()
+                .sum(0)
+            )
             return
         c = self.command_manager
         h = self.host[ids]

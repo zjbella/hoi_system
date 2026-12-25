@@ -146,6 +146,10 @@ class reference_grip(RewardV2):
 class reference_hand_tracking(RewardV2):
     """Finger pose in each wrist frame, wrist pose in object frame, and load from the table."""
 
+    def __init__(self, weight: float, pose_only: bool = False):
+        super().__init__(weight)
+        self.pose_only = pose_only
+
     def _initialize(self, env):
         super()._initialize(env)
         c = self.command_manager
@@ -191,6 +195,23 @@ class reference_hand_tracking(RewardV2):
         wrist = 1.2 * pos(w, x, 0.20) + ori(r, s, 0.40)
         fingers = 0.3 * (pos(f, g, 0.10) + ori(u, v, 0.40)).mean(-1)
         goal = (c.ref_contact_label[:, self.ref[2:]] > 0).view(-1, 2, 6)
+        if self.pose_only:
+            # Dense kinematic supervision is separate from measured load.
+            ref = quat_rotate_inverse(
+                c.ref_obj_quat_w[:, None].expand(-1, 12, -1),
+                c.body_pos_w[:, self.ref[2:]] - c.ref_obj_pos_w[:, None],
+            )
+            sim = quat_rotate_inverse(
+                c.obj_quat_w[:, None].expand(-1, 12, -1),
+                c.robot_body_pos_w[:, self.sim[2:]] - c.obj_pos_w[:, None],
+            )
+            scale = 1.0 + 2.0 * goal
+            precise = (pos(ref, sim, 0.055).view(-1, 2, 6) * scale).sum(-1) / scale.sum(
+                -1
+            )
+            return (1.0 - freedom(c)) * (wrist + fingers + precise).mean(
+                -1, keepdim=True
+            )
         force = torch.stack(
             [a.data.force_matrix_w[:, 0, 0].norm(dim=-1) for a in self.filtered], 1
         ).view(-1, 2, 6)
@@ -207,8 +228,13 @@ class reference_hand_tracking(RewardV2):
 class reference_opposition(RewardV2):
     """Optional teacher ablation. Reference-conditioned contact shape around the rim."""
 
-    def __init__(self, weight: float, arrival_weight: float = 0.0):
+    def __init__(
+        self, weight: float, arrival_weight: float = 0.0, strict_load: bool = False
+    ):
         super().__init__(weight)
+        self.strict_load = strict_load
+        if strict_load and arrival_weight:
+            raise ValueError("Keep motion shaping separate from contact")
         self.arrival_weight = float(arrival_weight)
 
     def _initialize(self, env):
@@ -246,18 +272,29 @@ class reference_opposition(RewardV2):
         def local(p, origin, q):
             return quat_rotate_inverse(
                 q[:, None].expand(-1, 12, -1), p - origin[:, None]
-            ).reshape(-1, 2, 6, 3)[:, :, 1:]
+            ).reshape(-1, 2, 6, 3)
 
-        x = local(c.robot_body_pos_w[:, self.sim], c.obj_pos_w, c.obj_quat_w)
         y = local(c.body_pos_w[:, self.ref], c.ref_obj_pos_w, c.ref_obj_quat_w)
         labels = (c.ref_contact_label[:, self.ref] > 0).reshape(-1, 2, 6)
-        # When only the proximal thumb link is annotated, supervise the thumb distal pose.
-        labels[:, :, 1] |= labels[:, :, 0]
         force = (
             torch.stack([a.data.force_matrix_w[:, 0, 0] for a in self.filtered], 1)
             .norm(dim=-1)
             .reshape(-1, 2, 6)
         )
+        if self.strict_load:
+            from .opposition import loaded_surface
+
+            patches = torch.stack(
+                [a.data.contact_pos_w[:, 0, 0] for a in self.filtered], 1
+            )
+            value = loaded_surface(
+                y, labels, force, local(patches, c.obj_pos_w, c.obj_quat_w), self.boxes
+            )
+            return (1.0 - freedom(c)) * value[:, None]
+        # Historical diagnostic, preserve 5-point behavior for archived runs.
+        labels[:, :, 1] |= labels[:, :, 0]
+        x = local(c.robot_body_pos_w[:, self.sim], c.obj_pos_w, c.obj_quat_w)[:, :, 1:]
+        y = y[:, :, 1:]
         v = match(x, y, labels[:, :, 1:], force[:, :, 1:], self.boxes)
         if self.arrival_weight:
             v = v + self.arrival_weight * arrival(

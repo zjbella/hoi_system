@@ -93,3 +93,42 @@ def arrival(actual, reference, onsets, step):
     d2 = (actual - reference).square().sum(-1)
     precision = 0.4 / (1 + d2 / 0.10**2) + 0.6 / (1 + d2 / 0.03**2)
     return (gate * precision.mean(-1)).sum(-1) / gate.sum(-1).clamp_min(1)
+
+
+def loaded_surface(target, labels, forces, patch, boxes):
+    """Score table-filtered patches only. Object frame, N x 2 x 6 x 3.
+
+    Weave supplies link origins, not measured contact points. The closest face
+    to each marked link is an estimate. Thumb opposition is required only on
+    frames where the reference actually spans two different faces.
+    """
+    finite = torch.isfinite(patch).all(-1)
+    patch = torch.where(finite[..., None], patch, 0.0)
+    gap, normal = surface(patch, boxes)
+    _, expected = surface(target, boxes)
+    error = (target - patch).norm(dim=-1)
+    agreement = (expected * normal).sum(-1)
+    valid = (
+        finite
+        & labels
+        & (forces > 1.0)
+        & (gap.abs() <= 0.012)
+        & (error <= 0.08)
+        & (agreement > 0.25)
+    )
+    qualified = (
+        valid.float()
+        * (forces / 3.0).clamp(0, 1)
+        * torch.exp(-error.square() / 0.055**2)
+    )
+
+    def opposed(n):
+        return (n[..., :2, None, :] * n[..., None, 2:, :]).sum(-1) < -0.3
+
+    want = opposed(expected) & labels[..., :2, None] & labels[..., None, 2:]
+    pair = torch.minimum(qualified[..., :2, None], qualified[..., None, 2:])
+    closure = (pair * want * opposed(normal)).amax((-1, -2))
+    coverage = qualified.sum(-1) / labels.sum(-1).clamp_min(1)
+    # Individual loaded links give partial credit. No force, no contact credit.
+    score = torch.where(want.any((-1, -2)), 0.35 * coverage + 0.65 * closure, coverage)
+    return score.sum(-1) / labels.any(-1).sum(-1).clamp_min(1)

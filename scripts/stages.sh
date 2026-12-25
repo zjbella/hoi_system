@@ -15,7 +15,11 @@ prev=
 for stage in teacher student1 student2 student3; do
   export RUN_DIR="$root/$stage" AA_RUN_STATE_DIR="$root/$stage/completion"
   mkdir -p "$AA_RUN_STATE_DIR"
-  if [[ -s "$RUN_DIR/final.pt" ]];then prev=$RUN_DIR/final.pt; continue;fi
+  if [[ -s "$RUN_DIR/final.pt" ]];then
+    prev=$RUN_DIR/final.pt
+    if [[ ${STOP_AFTER:-} == "$stage" ]];then break;fi
+    continue
+  fi
   export TASK_NAME=${TRACK_TASK:-G1HoiObjTrackV2} CROSS_MODE_PROBABILITY=0
   cmd=(bash scripts/train_minimal_stage.sh "$stage")
   args=("+task.observation.mode.hand_request.command_dim=${PROGRAM_DIM:-195}" algo.tracking_prior=true algo.gru_reads_mode=true 'algo.condition_keys=[longterm,mode]'
@@ -25,13 +29,24 @@ for stage in teacher student1 student2 student3; do
   if [[ $ranks == 1 ]];then args+=(algo.use_ddp=false);fi
   if [[ -n $prev ]];then cmd+=("$prev");fi
   case $stage in
-    teacher) frames=1000000000;args+=(algo.teacher_symmetry_coef=0.05 algo.digit_posture_coef="${POSTURE_COEF:-${DIGIT_COEF:-0}}" algo.posture_scope="${POSTURE_SCOPE:-digits}" task.command.rsi="${CONTACT_RSI:-false}");;
+    teacher) frames=1000000000;args+=(algo.teacher_symmetry_coef="${TEACHER_SYM_L2:-0.05}" algo.digit_posture_coef="${POSTURE_COEF:-${DIGIT_COEF:-0}}" algo.posture_scope="${POSTURE_SCOPE:-digits}" task.command.rsi="${CONTACT_RSI:-false}");;
     student1) frames=300000000;args+=(task.observation.mode.hand_request.tracking_only=true);;
     student2) frames=600000000;export CROSS_MODE_PROBABILITY=.45
       args+=(task.observation.mode.hand_request.tracking_only=false task.reward.object.hand_execution.weight=2.0);;
     student3) frames=900000000;export CROSS_MODE_PROBABILITY=.60
       args+=(task=G1HoiObjTransport task.observation.mode.hand_request.goal_damping="${GOAL_DAMPING:-true}" algo.goal_only_ppo=true '~task.termination.goal_success');;
   esac
+  if [[ ${ALIGNED_NATIVE:-0} == 1 ]]; then
+    args+=(+task.command.reference_reset=true '~task.randomization' +task.randomization={})
+    if [[ $stage == teacher ]]; then
+      args+=(+task.observation.mode.hand_request.native_only=true)
+    elif [[ $stage == student3 ]]; then
+      # Preserve the reference task distribution and the hand clock across stages.
+      # No reference reward, support perturbation, loading experiment or replay.
+      args+=(task.observation.mode.hand_request.transport=false
+             task.observation.mode.hand_request.effects_curriculum=false)
+    fi
+  fi
   if [[ $stage == student3 && ! -s outputs/body.pt ]];then python scripts/fit_body_score.py;fi
   case $stage in
     teacher) frames=${TEACHER_FRAMES:-$frames};;

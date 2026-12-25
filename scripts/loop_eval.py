@@ -84,10 +84,37 @@ def evaluate(cfg: TrainConfig):
         )
         mass = effects.set_payload(c, pool, r.device)
         k = int(pool["lane"].max()) + 1
+        horizon = env.base_env.max_episode_length.flatten().clone()
+        if c.reference_reset:
+            assert c.physics == "weave" and torch.equal(horizon, c.local_ids)
+            assert torch.equal(horizon, torch.as_tensor(pool["frame"], device=r.device))
+        if c.reference_reset:
+            np.savez_compressed(
+                Path(os.environ["LOOP_RESULT"]).with_suffix(".physics.npz"),
+                **{
+                    k: v.cpu().numpy()
+                    for k, v in dict(
+                        root_v=c.robot_anchor_lin_vel_w,
+                        root_w=c.robot_anchor_ang_vel_w,
+                        obj_v=c.obj_lin_vel_w,
+                        obj_w=c.obj_ang_vel_w,
+                        joint_v=c.robot_joint_vel[:, c.motion_joint_ids],
+                        inertia=c.object.root_physx_view.get_inertias(),
+                        robot_material=c.robot.root_physx_view.get_material_properties(),
+                        table_material=c.object.root_physx_view.get_material_properties(),
+                    ).items()
+                },
+            )
         reset = torch.cat(
             [
                 c.robot_anchor_pos_w - origin,
                 c.robot_anchor_quat_w,
+                c.robot_anchor_lin_vel_w,
+                c.robot_anchor_ang_vel_w,
+                c.obj_lin_vel_w,
+                c.obj_ang_vel_w,
+                horizon[:, None].float(),
+                mass[:, None],
                 c.robot_joint_pos,
                 c.robot_joint_vel,
                 c.obj_pos_w - origin,
@@ -216,9 +243,11 @@ def evaluate(cfg: TrainConfig):
             alternate_center = controls[:, [1, 0]].reshape(-1, 2, 2, 3)
             other_center = controls[:, 0:1].expand(-1, k, 2, 3).clone()
             other_center[:, :2] = alternate_center
-            if k == 4 and np.array_equal(pool["detail"][::4], pool["detail"][3::4]):
+            if k in (3, 4) and np.array_equal(
+                pool["detail"][::k], pool["detail"][k - 1 :: k]
+            ):
                 # Matched four-lane pool: the fourth is A repeated. Its foil is B too.
-                other_center[:, 3] = controls[:, 1]
+                other_center[:, -1] = controls[:, 1]
             other_center = other_center.reshape(-1, 2, 3)
         original = r.score
         # Diagnostic only for older actors. V2 requires matching the requested approach direction.
@@ -412,6 +441,7 @@ def evaluate(cfg: TrainConfig):
             & result["aligned"]
             & (result["precontact_motion"] <= 0.05)
         )
+        result["horizon"] = horizon
         result["settled_joint"] = (
             result["settled_request"] & result["aligned_joint"] & ~fall
         )

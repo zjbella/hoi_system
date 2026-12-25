@@ -519,7 +519,12 @@ class HoiCommands(CommandV2):
             target.root_quat_w[env_ids] = anchor_quat
             target.contact[env_ids] = 0
 
-        self.robot.write_root_state_to_sim(
+        # Isaac's generic writer expects COM velocity. Reference and
+        # robot_anchor_lin_vel_w both describe the pelvis link origin.
+        write_root = (self.robot.write_root_link_state_to_sim
+                      if self.reference_reset and self.env.backend == "isaac"
+                      else self.robot.write_root_state_to_sim)
+        write_root(
             torch.cat([anchor_pos, anchor_quat, root_lin_vel, root_ang_vel], dim=-1),
             env_ids=env_ids,
         )
