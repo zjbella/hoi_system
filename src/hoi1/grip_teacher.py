@@ -1,0 +1,98 @@
+"""Teacher-only finger observations and per-hand tracking for the z-up Weave table."""
+import torch
+from active_adaptation.envs.mdp.observations.base import ObservationV2
+from active_adaptation.envs.mdp.rewards.base import RewardV2
+from active_adaptation.utils.math import quat_conjugate, quat_mul, quat_rotate_inverse, matrix_from_quat
+from active_adaptation.utils.symmetry import SymmetryTransform
+from .observations import ROT6_MIRROR
+from .hand_request import freedom
+
+DIGITS = ('thumb_intermediate', 'thumb_distal', 'index_intermediate',
+          'middle_intermediate', 'ring_intermediate', 'pinky_intermediate')
+NAMES = tuple(f'{side}_{digit}' for side in ('L', 'R') for digit in DIGITS)
+
+
+def relative(obj, q, p, r):
+    orient = q.unsqueeze(-2).expand_as(r)
+    return (quat_rotate_inverse(orient, p - obj.unsqueeze(-2)),
+            quat_mul(quat_conjugate(orient), r))
+
+
+class future_finger_reference(ObservationV2):
+    """Two privileged frames; never part of the student command."""
+    def _initialize(self, env):
+        super()._initialize(env)
+        self.ids = [self.command_manager.motion_body_names.index(name) for name in NAMES]
+
+    def compute(self):
+        c = self.command_manager
+        ix = c._future_frame_idx[:, [0, 2]]
+        motion = c.motion
+        p, q = relative(motion.object_pos_w[ix], motion.object_quat_w[ix],
+                        motion._body_pos_w[ix][:, :, self.ids], motion._body_quat_w[ix][:, :, self.ids])
+        contact = (motion.contact_label[ix][:, :, self.ids] > 0).float()
+        return torch.cat((p, matrix_from_quat(q)[..., :2].flatten(-2), contact[..., None]), -1).flatten(1)
+
+    def symmetry_transform(self):
+        perm = torch.arange(240).view(2, 2, 6, 10).flip(1).flatten()
+        sign = torch.tensor([1., -1., 1., *ROT6_MIRROR, 1.]).repeat(24)
+        return SymmetryTransform(perm, sign)
+
+
+def grip_scores(target, actual, label, rotation_dot, force, patch):
+    """Dense approach, target orientation and loaded contact on the demonstrated side.
+
+    Source data contain link origins, not surface centroids. Leave a dead band
+    near the tabletop and do not require a low contact for demonstrated pushes.
+    """
+    gap2 = (target - actual).square().sum(-1)
+    coarse = 1 / (1 + gap2 / 0.16**2)
+    fine = torch.exp(-gap2 / 0.045**2)
+    orientation = rotation_dot.square().clamp(max=1)
+    positive = label > 0
+    useful = positive.reshape(-1, 2, 6)
+    active = useful.any(-1)
+    by_hand = (0.55 * coarse + 0.30 * fine + 0.15 * orientation * coarse).reshape(-1, 2, 6)
+    # Track both hands during approach. Once engaged, weight the intended hand
+    # and the marked fingers of that hand rather than pooling across the robot.
+    weights = 1.0 + 2.0 * useful
+    score = (by_hand * weights).sum(-1) / weights.sum(-1)
+    hand_weights = torch.where(active.any(1, keepdim=True), active.float(), torch.ones_like(score))
+    pose = (score * hand_weights).sum(-1) / hand_weights.sum(-1).clamp_min(1)
+    valid = torch.isfinite(patch).all(-1) & (force > 1.0)
+    patch = torch.nan_to_num(patch)
+    precision = torch.exp(-(patch - target).square().sum(-1) / 0.055**2)
+    low = target[..., 2] < -0.010
+    high = target[..., 2] > 0.005
+    side = (~low | (patch[..., 2] < -0.006)) & (~high | (patch[..., 2] > -0.010))
+    loaded = (precision * valid * side * (force / 4).clamp(0, 1)).reshape(-1, 2, 6)
+    per_hand = (loaded * useful).sum(-1) / useful.sum(-1).clamp_min(1)
+    engagement = (per_hand * active).sum(1) / active.sum(1).clamp_min(1)
+    return pose, engagement
+
+
+class reference_grip(RewardV2):
+    def __init__(self, weight: float):
+        super().__init__(weight)
+
+    def _initialize(self, env):
+        super()._initialize(env)
+        c = self.command_manager
+        self.ids = [c.motion_body_names.index(name) for name in NAMES]
+        self.robot_ids = [c.robot.body_names.index(name) for name in NAMES]
+        self.sensors = [env.scene.sensors[f'hand_obj_{i}'] for i in range(12)]
+
+    def _compute(self):
+        c = self.command_manager
+        if tuple(c.hand_request.names) != NAMES:
+            raise ValueError('The bank and sensor finger orders disagree')
+        target, q = relative(c.ref_obj_pos_w, c.ref_obj_quat_w,
+                             c.body_pos_w[:, self.ids], c.body_quat_w[:, self.ids])
+        actual, r = relative(c.obj_pos_w, c.obj_quat_w, c.robot_body_pos_w[:, self.robot_ids],
+                             c.robot_body_quat_w[:, self.robot_ids])
+        patch = torch.stack([s.data.contact_pos_w[:, 0, 0] for s in self.sensors], 1)
+        patch = quat_rotate_inverse(c.obj_quat_w[:, None].expand_as(q), patch - c.obj_pos_w[:, None])
+        force = torch.stack([s.data.force_matrix_w[:, 0, 0] for s in self.sensors], 1).norm(dim=-1)
+        pose, touch = grip_scores(target, actual, c.ref_contact_label[:, self.ids],
+                                  (q * r).sum(-1), force, patch)
+        return (1 - freedom(c)) * (0.58 * pose + 0.42 * touch)[:, None]

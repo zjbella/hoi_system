@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=61.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "hoi1"
+version = "0.1.0"
+requires-python = ">=3.11,<3.13"
+
+[project.entry-points."active_adaptation.projects"]
+hoi1 = "hoi1"
+
+[project.entry-points."active_adaptation.learning"]
+hoi1 = "hoi1_learning"
+
+[tool.uv.sources]
+active-adaptation = { path = "/ssd/cv/hoi/active-adaptation", editable = true }
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+
+[tool.setuptools.package-data]
+"*" = ["**/*"]

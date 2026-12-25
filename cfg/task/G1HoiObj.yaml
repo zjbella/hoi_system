@@ -1,0 +1,327 @@
+# @package task
+name: G1HoiObj
+
+viewer:
+  resolution: [1280, 720]
+  lookat: [0., 0., 0.]
+  eye: [4.0, 4.0, 4.0]
+
+robot: 
+  name: g1_inspire_hand_urdf
+  simplified: false
+
+objects:
+  object:
+    _target_: hoi_object
+    object_name: smalltable
+
+# common
+num_envs: 1024
+max_episode_length: 500
+
+sim:
+  step_dt: 0.02
+  isaac_physics_dt: 0.004
+  mujoco_physics_dt: 0.002
+  njmax: 800
+
+input:
+  action:
+    _target_: ConcatenatedAction
+    actions:
+      - _target_: JointPosition
+        action_scaling:
+          .*hip_pitch.*: 0.548
+          .*hip_roll.*: 0.351
+          .*hip_yaw.*: 0.548
+          .*knee.*: 0.351
+          waist_yaw_joint: 0.548
+          waist_roll_joint: 0.439
+          waist_pitch_joint: 0.439
+          .*ankle.*: 0.439
+          .*shoulder.*: 0.548
+          .*elbow_joint: 0.548
+          .*_wrist_roll_joint: 0.548
+          .*_wrist_pitch_joint: 0.293
+          .*_wrist_yaw_joint: 0.293
+          .*_thumb_proximal_yaw_joint: 0.4
+          .*_thumb_proximal_pitch_joint: 0.4
+          .*_index_proximal_joint: 0.4
+          .*_middle_proximal_joint: 0.4
+          .*_ring_proximal_joint: 0.4
+          .*_pinky_proximal_joint: 0.4
+        max_delay: 1
+        alpha_range: [0.8, 1.0]
+      # - _target_: BiDexHands
+      #   left_joint_names:
+      #     - L_thumb_proximal_yaw_joint
+      #     - L_thumb_proximal_pitch_joint
+      #     - L_index_proximal_joint
+      #     - L_middle_proximal_joint
+      #     - L_ring_proximal_joint
+      #     - L_pinky_proximal_joint
+      #   right_joint_names:
+      #     - R_thumb_proximal_yaw_joint
+      #     - R_thumb_proximal_pitch_joint
+      #     - R_index_proximal_joint
+      #     - R_middle_proximal_joint
+      #     - R_ring_proximal_joint
+      #     - R_pinky_proximal_joint
+      #   action_scaling: 0.5
+
+command:
+  _target_: HoiCommands
+  motion_path: "data/smalltable_42clip_var5.npz"
+  anchor_body_name: "pelvis"
+  body_names: [
+        "left_hip_pitch_link", "left_knee_link", "left_ankle_roll_link",
+        "right_hip_pitch_link", "right_knee_link", "right_ankle_roll_link",
+        "torso_link",
+        "left_shoulder_roll_link", "left_elbow_link", "left_wrist_yaw_link",
+        "right_shoulder_roll_link", "right_elbow_link", "right_wrist_yaw_link",
+    ]
+  future_offsets: [1, 2, 4, 8]
+  rsi: false
+  object_name: "object"
+  object_up_axis: "z_up"
+  symmetry_augmentation: true
+
+observation:
+  goal:
+    motion_future_obj_pos_b: {}
+    motion_future_obj_ori_b: {}
+  longterm:
+    goal_conditions_b: {}
+  future:
+    motion_future_anchor_pos_b: {}
+    motion_future_anchor_ori_b: {}
+    motion_future_body_pos_b: {}
+    motion_future_body_ori_b: {}
+  extero:
+    object_goal_progress: {}
+    object_pos_b: {}
+    object_rot_b: {}
+    target_pos_b: {}
+    target_rot_b: {}
+    object_nearest_point_b: {}
+  policy:
+    robot_body_pos_b: {}
+    robot_body_ori_b: {}
+    gravity_multistep: {steps: 4, noise_std: 0.02}
+    root_linvel_b: {yaw_only: false}
+    root_angvel_b: {steps: 1, noise_std: 0.0, yaw_only: false}
+    joint_pos_multistep: {joint_names: "(?!(.*_intermediate_joint|.*_distal_joint)).*", steps: 4, noise_std: 0.05}
+    joint_vel_multistep: {joint_names: "(?!(.*_intermediate_joint|.*_distal_joint)).*", steps: 4, noise_std: 0.2}
+    prev_actions: {steps: 2}
+  mode:
+    hand_request:
+      pair_path: "outputs/reference_pairs.npz"
+      strategy: aligned
+      tracking_only: false
+      bank_path: "outputs/generated_motion_novel_reconstruct.npz"
+
+  supervision:
+    imitation_weight: {}
+
+reward:
+  motion:
+    motion_anchor_position_error_exp:    {weight: 1.0, std: 0.3}
+    motion_anchor_orientation_error_exp: {weight: 1.0, std: 0.4}
+    upper_body_position_error_exp:
+      _target_: motion_body_position_error_exp
+      weight: 1.0
+      std: 0.3
+      body_names: [".*_elbow_link", ".*_wrist_yaw_link"]
+    lower_body_position_error_exp:
+      _target_: motion_body_position_error_exp
+      weight: 1.0
+      std: 0.3
+      body_names: [".*_hip_pitch_link", ".*_knee_link"]
+      xy_only: true
+    # foot_position_error_exp:
+    #   _target_: motion_body_position_error_exp
+    #   weight: 1.0
+    #   std: 0.3
+    #   body_names: [
+    #     "left_ankle_roll_link",
+    #     "right_ankle_roll_link",
+    #   ]
+    #   xy_only: true
+    root_body_position_error_exp:
+      _target_: motion_body_position_error_exp
+      weight: 1.0
+      std: 0.3
+      body_names: [
+        "torso_link",
+      ]
+
+    upper_body_orientation_error_exp:
+      _target_: motion_body_orientation_error_exp
+      weight: 1.0
+      std: 0.4
+      body_names: [
+        "left_shoulder_roll_link", "left_elbow_link", "left_wrist_yaw_link",
+        "right_shoulder_roll_link", "right_elbow_link", "right_wrist_yaw_link",
+      ]  
+    lower_body_orientation_error_exp:
+      _target_: motion_body_orientation_error_exp
+      weight: 1.0
+      std: 0.4
+      body_names: [
+        "left_hip_pitch_link", "left_knee_link", "left_ankle_roll_link",
+        "right_hip_pitch_link", "right_knee_link", "right_ankle_roll_link",
+      ]
+    root_body_orientation_error_exp:
+      _target_: motion_body_orientation_error_exp
+      weight: 1.0
+      std: 0.4
+      body_names: [
+        "torso_link",
+      ]
+  object:
+    hand_execution: {weight: 3.0}
+    generated_state_tracking:
+      _target_: generated_state_tracking
+      weight: 2.0
+      bank_path: "outputs/generated_motion_novel_reconstruct.npz"
+      joint_std: 0.3
+      body_std: 0.08
+      root_std: 0.1
+      object_std: 0.08
+    # generated_contact_approach:
+    #   _target_: generated_contact_approach
+    #   weight: 0.05
+    #   bank_path: "outputs/generated_motion_novel_reconstruct.npz"
+    #   std: 0.5
+    goal_success_bonus:
+        weight: 10.0
+        object_pos_threshold: 0.15
+        object_ori_threshold: 0.40
+    object_position_error_exp:           {weight: 1.0, std: 0.3}
+    object_orientation_error_exp:        {weight: 1.0, std: 0.4}
+    contact_reward:
+      weight: 2.0
+      sensor_name: "contact_forces"
+      hand_body_names: [
+        ".*_thumb_intermediate",
+        ".*_thumb_distal",
+        ".*_index_intermediate",
+        ".*_middle_intermediate",
+        ".*_ring_intermediate",
+        ".*_pinky_intermediate",
+      ]
+      saturate_force: 5.0
+    motion_hand_obj_relative_pos_error_exp:
+      weight: 4.0
+      hand_body_names: [
+        ".*_thumb_intermediate",
+        ".*_thumb_distal",
+        ".*_index_intermediate",
+        ".*_middle_intermediate",
+        ".*_ring_intermediate",
+        ".*_pinky_intermediate",
+      ]
+      std: 0.1
+    # reference_contact_precision:
+    #   weight: 30.0
+    #   sensor_name: contact_forces
+    #   hand_body_names:
+    #     - ".*_thumb_intermediate"
+    #     - ".*_thumb_distal"
+    #     - ".*_index_intermediate"
+    #     - ".*_middle_intermediate"
+    #     - ".*_ring_intermediate"
+    #     - ".*_pinky_intermediate"
+    #   position_std: 0.08
+    #   orientation_std: 0.5
+    #   direction_std: 0.6
+    #   event_window: 8
+    #   w_p: 1.0
+    #   w_R: 0.5
+    #   w_d: 0.5
+    #   w_e: 1.0
+    # hand_opposition_reward:
+    #   weight: 1.0
+    #   thumb_body_name: ".*_thumb_distal"
+    #   finger_body_name:
+    #     - ".*_index_intermediate"
+    #     - ".*_middle_intermediate"
+    #     - ".*_ring_intermediate"
+    #     - ".*_pinky_intermediate"
+    #   num_nearest: 1
+  regularization:
+    energy_l1:          {weight: 2.0e-4}
+    joint_acc_l2:       {weight: 2.5e-7}
+    action_rate_l2:     {weight: 0.01}
+    action_rate2_l2:    {weight: 0.002}
+    object_hoi.feet_contact_pos:   {weight: 10.0, body_names: .*ankle_roll_link}
+    feet_air_time:      {weight: 2.0, body_names: .*ankle_roll_link, thres: 0.8}
+    feet_sliding:       {weight: 0.2, body_names: .*ankle_roll_link}
+    joint_pos_limits:   {weight: -10.0, joint_names: "^(?!.*(thumb|index|middle|ring|pinky)).*$"}
+  debug:
+    _enabled_: false
+    ankle_joint_vel_l2: {_target_: joint_vel_l2, weight: 1.0, joint_names: .*ankle_.*_joint}
+    finger_joint_vel_l2: {_target_: joint_vel_l2, weight: 1.0, joint_names: .*_(thumb|index|middle|ring|pinky).*_joint}
+    feet_contact_count: {weight: 1.0, body_names: .*ankle_roll_link}
+
+randomization:
+  feet_materials_isaac: # auto-dropped if backend is not isaac
+    _target_: randomize_materials_isaac
+    body_names: ".*ankle_roll_link"
+    static_friction_range: [0.6, 2.0]
+    dynamic_friction_range: [0.6, 2.0]
+    restitution_range: [0.0, 0.2]
+    homogeneous: true
+  fingers_materials_isaac: # auto-dropped if backend is not isaac
+    _target_: randomize_materials_isaac
+    body_names: ".*_(thumb|index|middle|ring|pinky).*"
+    static_friction_range: [0.5, 2.0]
+    dynamic_friction_range: [0.5, 2.0]
+    restitution_range: [0.0, 0.5]
+    homogeneous: true
+  feet_materials_mjlab:
+    _target_: randomize_materials_mjlab
+    body_names: ".*ankle_roll_link"
+    sliding_friction_range: [0.6, 2.0]
+    # Feet use condim=6; optional spin/roll DR (MuJoCo axes 1/2).
+    torsional_friction_range: [0.005, 0.02]
+    rolling_friction_range: [0.0001, 0.001]
+    homogeneous: true
+  fingers_materials_mjlab:
+    _target_: randomize_materials_mjlab
+    body_names: ".*_(thumb|index|middle|ring|pinky).*"
+    sliding_friction_range: [0.5, 2.0]
+    torsional_friction_range: [0.005, 0.02]
+    rolling_friction_range: [0.0001, 0.001]
+    homogeneous: true
+  actuator_pd_gains:
+    stiffness_range:
+      .*: [0.8, 1.1]
+    damping_range:
+      .*: [0.8, 1.1]
+
+termination:
+  fall_over: {xy_thres: 0.8}
+  root_height_below: {thres: 0.45}
+  max_episode_length: {}
+  bad_anchor_pos: {threshold: 0.25}
+  bad_anchor_ori: {threshold: 0.8}
+  bad_upper_body_pos:
+      _target_: bad_body_pos
+      threshold: 0.4
+      body_names: [
+        "left_shoulder_roll_link", "left_elbow_link", "left_wrist_yaw_link",
+        "right_shoulder_roll_link", "right_elbow_link", "right_wrist_yaw_link",
+      ]
+  # bad_object_pos: {threshold: 0.15}
+  bad_contact:
+    sensor_name: "contact_forces"
+    hand_body_names: [
+      ".*_thumb_intermediate",
+      ".*_thumb_distal",
+      ".*_index_intermediate",
+      ".*_middle_intermediate",
+      ".*_ring_intermediate",
+      ".*_pinky_intermediate",
+    ]
+    max_lost_frames: 10
