@@ -40,6 +40,7 @@ NAMES = {
     "teacher_motors": "Grip Teacher · 特权驱动干预",
     "teacher_motors_final": "新 Teacher · 特权驱动干预",
     "teacher_control": "同预算 Teacher 对照",
+    "teacher_dual600": "双手留出配对 · T400、T600",
     "early_teacher": "历史 Teacher 与 T100",
     "grip_profiles": "单手 · 三种物理设置",
     "physics_check": "惯量与质量修正",

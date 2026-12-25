@@ -79,6 +79,8 @@ python scripts/generate.py "$d/free/input.npz" "$d/refreshed" outputs/prediction
 
 NPZ 每个字段都带 batch 维。`joint_pos`、`joint_vel` 各 53 维，名称顺序见 `configs/links.npz`。`root_` 和 `object_` 分别后接 `pos_w`、`quat_w`、`lin_vel_w`、`ang_vel_w`。目标是 `goal_pos_w` 和 `goal_quat_w`。位置单位米，世界系四元数 wxyz，世界原点以每个环境局部为准。返回的 `predicted_response` 是生成的效果假设，`effects` 是选择器对三个时刻的物理变化预测，`expected_held_m` 和 `expected_loaded_seconds` 是经成功和失败样本校准的额外诊断。可选 `mass_kg` 为标称质量的 0.5–2 倍，`clock` 为 50 Hz 下的 45–330 步，默认 165。当前只支持双手小桌。无合格候选时 `abstain` 为真，CLI 返回 3，执行器不会自动改用某条示范。
 
+同一已选请求另输出六档质量的预测，固定起点、时钟、抓法和目标。`load_grid_kg` 给出 0.65、0.85、1、1.3、1.6、2 倍标称质量的实际公斤数。`load_events` 形状为 [批量,6,事件数]，最后一维按 `event_names` 查 `supported_lift`、`end_supported`、`stable` 等。`load_effects` 形状为 [批量,6,3,8]，分别为 0.3、0.6 和 1.0 秒的位移、旋转向量、离地高度增量及双手受力时间占比。实测载荷仅是仿真条件。2 倍质量为外推，分数无法认证承重上限。无几何合格候选时必须同时读取 `abstain` 并拒绝执行。
+
 生成和排序无须推理期示范。`scripts/portable.py` 只用当前传感器、本体历史、物体起终点和压缩命令调用 TorchScript，接口见 `controller/contract.json`。Isaac 验证外壳仍加载数据集来初始化模型元数据，任务注入覆盖模板状态。生成的短片段预览和真正物理回放在视频中分开标识。
 
 ## 回放与截帧

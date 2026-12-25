@@ -32,6 +32,55 @@ METRICS = (
 )
 
 
+def forecast_loads(out, head):
+    """What would this *same* selected request do on the six other load tests?
+
+    This is a frozen selector forward pass. No simulation and no new proposals.
+    The high endpoint (2x) is an extrapolation, not a certified load limit.
+    """
+    from outcomes import infer
+
+    keys = ("task", "clock", "center", "arm", "detail")
+    n = len(out["clock"])
+    states = {k: np.repeat(out[k], len(RATIOS), axis=0) for k in keys}
+    states["mass_ratio"] = np.tile(RATIOS, n)
+    result = infer(states, head)
+    return {
+        "load_grid_kg": np.broadcast_to(RATIOS * NOMINAL, (n, len(RATIOS))).copy(),
+        "load_events": result["events"].reshape(n, len(RATIOS), -1),
+        "load_effects": result["effects"].reshape(
+            n, len(RATIOS), *result["effects"].shape[1:]
+        ),
+    }
+
+
+def calibration(true, prediction, hosts):
+    """Compare against a stronger control that knows the task and grasp but sees m=1."""
+    from trial_report import cluster
+
+    assert true.shape == prediction.shape == (len(hosts), len(RATIOS), K)
+    j = int(np.where(RATIOS == 1)[0][0])
+    brier = (prediction - true) ** 2
+    same = (prediction[:, j : j + 1] - true) ** 2
+    held_groups = hosts // 5
+    improvement = cluster(same.mean((1, 2)), brier.mean((1, 2)), held_groups)
+    # Pair different loads on the very same command. Count all cases that
+    # change label. A method blind to load earns 0.5 on every such pair.
+    a, b = np.triu_indices(len(RATIOS), 1)
+    diff = true[:, a].astype(int) - true[:, b].astype(int)
+    w = diff != 0
+    gap = (prediction[:, a] - prediction[:, b]) * diff
+    return {
+        "hit_rate": true.mean((0, 2)).tolist(),
+        "mean_prediction": prediction.mean((0, 2)).tolist(),
+        "brier": float(brier.mean()),
+        "nominal_brier": float(same.mean()),
+        "reduction": improvement,
+        "flipped_pairs": int(w.sum()),
+        "ordered": float((np.sign(gap[w]) * 0.5 + 0.5).mean()) if w.any() else None,
+    }
+
+
 def choices(prob, events, labels):
     """Shape: starts x loads x [nominal, measured] x candidates."""
     ix = RATIOS.tolist().index(1.0)
@@ -183,6 +232,12 @@ def report(d, actor):
 
     ix = np.where(RATIOS == 1)[0][0]
     pred = a["pred"].reshape((*shape, -1))
+    results["calibration"] = {
+        k: calibration(
+            masks[k][:, :, :K], pred[:, :, :K, list(a["labels"]).index(k)], a["hosts"]
+        )
+        for k in ("joint", "stable", "supported_lift", "end_supported")
+    }
     for key in ("fixed", "rerank", "regenerate", "support"):
         picks = a[key]
         r = {k: take(v, picks).astype("f").mean(0).tolist() for k, v in masks.items()}

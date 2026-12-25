@@ -423,6 +423,46 @@ def report(root, actor):
             "",
         ]
     )
+    if "calibration" in load:
+        out.extend(
+            [
+                "对同一请求只改质量，比较真实质量与总填标称质量时的事件预测。Brier 分数为预测与 0/1 结果的均方差，越低越好。差值取标称减实际，按起点家族配对。只在物理成败发生变化的载荷对上检查排序，平局记一半。",
+                "",
+            ]
+        )
+
+        def load_row(k, title):
+            v = load["calibration"][k]
+            diff = v["reduction"]
+            return [
+                title,
+                f"{v['brier']:.4f}",
+                f"{v['nominal_brier']:.4f}",
+                f"{diff['delta']:+.4f} [{diff['lo']:+.4f}, {diff['hi']:+.4f}]",
+                v["flipped_pairs"],
+                pct(v["ordered"]),
+            ]
+
+        table(
+            out,
+            [
+                "固定请求",
+                "实际质量",
+                "标称质量",
+                "误差减少",
+                "不同结果对数",
+                "顺序正确 %",
+            ],
+            [
+                load_row(k, title)
+                for k, title in (
+                    ("supported_lift", "举升保持"),
+                    ("end_supported", "结束举升"),
+                    ("joint", "联合"),
+                    ("stable", "稳定"),
+                )
+            ],
+        )
     return "\n".join(out)
 
 

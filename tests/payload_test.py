@@ -6,7 +6,7 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from payload import RATIOS, K, choices
+from payload import RATIOS, K, calibration, choices
 
 n = 3
 p = np.zeros((n, len(RATIOS), 2, K), dtype="f")
@@ -26,3 +26,14 @@ assert (a["regenerate"][:, -1] == K + 1).all()
 assert (a["support"][:, -1] == K + 1).all()
 assert (a["support"][:, :-1] == K).all()
 print("PASS same cue, mass-aware reselection, load-specific utility and validity.")
+
+
+true = p[:, :, 0] > 0.5
+source = np.arange(n) * 5
+ok = calibration(true, true.astype("f"), source)
+assert ok["ordered"] == 1.0 and ok["brier"] == 0 and ok["reduction"]["lo"] > 0
+blind = calibration(true, np.ones_like(true, dtype="f") * 0.5, source)
+assert blind["ordered"] == 0.5 and blind["reduction"]["delta"] == 0
+assert calibration(true, np.logical_not(true).astype("f"), source)["ordered"] == 0
+assert calibration(true & False, true.astype("f"), source)["ordered"] is None
+print("PASS matched payload calibration, sign and tie checks")

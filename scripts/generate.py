@@ -191,9 +191,10 @@ def main():
     ap.add_argument("--repair", type=int, default=0)
     args = ap.parse_args()
     torch.set_num_threads(3)
+    model = load(args.directory / "effects.pt")
     out = deploy(
         read(args.input),
-        load(args.directory / "effects.pt"),
+        model,
         load(args.directory / "response_flow.pt"),
         args.k,
         args.seed,
@@ -207,6 +208,9 @@ def main():
         if digest(args.directory / "effects.pt") != calibration["selector"]:
             raise ValueError("Re-fit support estimates on this selector")
         annotate(out, calibration)
+    from payload import forecast_loads
+
+    out.update(forecast_loads(out, model))
     args.output.mkdir(parents=True, exist_ok=True)
     np.savez(args.output / "pool.npz", **out)
     print(
