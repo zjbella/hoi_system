@@ -202,3 +202,50 @@ class reference_hand_tracking(RewardV2):
         )
         value = (wrist + fingers + 1.5 * hand_match).mean(-1, keepdim=True)
         return (1.0 - freedom(c)) * value
+
+
+class reference_opposition(RewardV2):
+    """Optional teacher ablation. Reference-conditioned contact shape around the rim."""
+
+    def _initialize(self, env):
+        super()._initialize(env)
+        import numpy as np
+        import trimesh
+        from .commands.data import object_assets_dir
+
+        c = self.command_manager
+        mesh = trimesh.load(
+            object_assets_dir / c.motion.object_name / (c.motion.object_name + ".obj"),
+            force="mesh",
+        )
+        self.boxes = torch.as_tensor(
+            np.stack([part.bounds for part in mesh.split(only_watertight=False)]),
+            device=self.device,
+            dtype=torch.float32,
+        )
+        self.ref = [c.motion_body_names.index(n) for n in NAMES]
+        self.sim = [c.robot.body_names.index(n) for n in NAMES]
+        self.filtered = [env.scene.sensors[f"hand_obj_{i}"] for i in range(12)]
+
+    def _compute(self):
+        from .opposition import match
+
+        c = self.command_manager
+
+        def local(p, origin, q):
+            return quat_rotate_inverse(
+                q[:, None].expand(-1, 12, -1), p - origin[:, None]
+            ).reshape(-1, 2, 6, 3)[:, :, 1:]
+
+        x = local(c.robot_body_pos_w[:, self.sim], c.obj_pos_w, c.obj_quat_w)
+        y = local(c.body_pos_w[:, self.ref], c.ref_obj_pos_w, c.ref_obj_quat_w)
+        labels = (c.ref_contact_label[:, self.ref] > 0).reshape(-1, 2, 6)
+        # When only the proximal thumb link is annotated, supervise the thumb distal pose.
+        labels[:, :, 1] |= labels[:, :, 0]
+        force = (
+            torch.stack([a.data.force_matrix_w[:, 0, 0] for a in self.filtered], 1)
+            .norm(dim=-1)
+            .reshape(-1, 2, 6)
+        )
+        v = match(x, y, labels[:, :, 1:], force[:, :, 1:], self.boxes)
+        return (1.0 - freedom(c)) * v[:, None]

@@ -59,6 +59,13 @@ def set_payload(c, pool, device):
     view = c.object.root_physx_view
     m, inertia = view.get_masses().clone(), view.get_inertias().clone()
     nominal = m.clone()
+    print(
+        "Nominal inertia (kg m2)",
+        inertia[0].flatten().tolist(),
+        "COM",
+        view.get_coms()[0].flatten().tolist(),
+        flush=True,
+    )
     if "mass_ratio" in pool:
         scale = torch.as_tensor(pool["mass_ratio"], device=m.device, dtype=m.dtype)
         assert scale.shape == (len(m),) and ((scale >= 0.5) & (scale <= 2.0)).all()

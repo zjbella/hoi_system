@@ -40,7 +40,10 @@ def main(cfg: TrainConfig):
         checkpoint_path=cfg.checkpoint_path,
         discard_unused_obs=cfg.discard_unused_obs,
     )
-    assert policy.cfg.stage == "teacher" and cfg.task.name == "G1HoiObjTrackV2"
+    assert policy.cfg.stage == "teacher" and cfg.task.name in (
+        "G1HoiObjTrackV2",
+        "G1HoiObjTrackOpposition",
+    )
     env.eval()
     env.set_seed(cfg.seed)
     actor = policy.get_rollout_policy("eval").eval()

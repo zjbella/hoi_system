@@ -1,7 +1,7 @@
 #!/bin/bash
 set -eo pipefail
 source "$(dirname "$0")/env.sh"
-export TASK_NAME=G1HoiObjTrackV2
+export TASK_NAME=${TRACK_TASK:-G1HoiObjTrackV2}
 export TEACHER_SAMPLER=$(realpath -m "${2:?output directory}")
 export RUN_DIR=$TEACHER_SAMPLER/hydra
 ck=$(realpath -e "${1:?teacher checkpoint}")

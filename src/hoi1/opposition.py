@@ -1,0 +1,59 @@
+"""Match reference thumb opposition without prescribing a preferred side or height.
+
+Nearest signed surface normals of five boxes are an approximation of the small
+table mesh. The score transfers to any decomposed mesh with a matching AABB
+prior. These computations do not affect physics or the observation.
+"""
+
+import torch
+import torch.nn.functional as F
+
+
+def surface(p, boxes):
+    lo, hi = boxes[:, 0], boxes[:, 1]
+    mid, half = (lo + hi) * 0.5, (hi - lo) * 0.5
+    x = p.unsqueeze(-2) - mid
+    v = x.abs() - half
+    outer = torch.relu(v)
+    face, idx = v.max(-1)
+    sd = outer.norm(dim=-1) + face.clamp_max(0)
+    pick = sd.argmin(-1)
+    index = pick[..., None, None].expand(*pick.shape, 1, 3)
+
+    def chosen(a):
+        return a.gather(-2, index).squeeze(-2)
+
+    dv = chosen(outer)
+    # Interior points use the normal of the nearest face, not a flipped
+    # point-to-surface vector. A signed distance gate rejects deep penetration.
+    axis = idx.gather(-1, pick[..., None])
+    basis = torch.zeros_like(dv).scatter_(-1, axis, 1.0)
+    normal = torch.where(
+        dv.amax(-1, keepdim=True) > 1e-5, F.normalize(dv, dim=-1), basis
+    )
+    return sd.gather(-1, pick[..., None]).squeeze(-1), normal * chosen(x).sign()
+
+
+def pair_shape(links, boxes):
+    gap, n = surface(links, boxes)
+    return ((1 - (n[..., :1, :] * n[..., 1:, :]).sum(-1)) * 0.5).clamp(0, 1), gap
+
+
+def match(links, target, labels, forces, boxes):
+    """Per-hand active demonstrations, 5 landmarks per hand. No z predicate."""
+    ref, _ = pair_shape(target, boxes)
+    actual, gap = pair_shape(links, boxes)
+    near = torch.exp(-(links - target).square().sum(-1) / 0.060**2)
+    reach = torch.exp(-gap.abs() / 0.045)
+    # A finger far away on the opposite side of the table earns little.
+    geom = near * (0.3 + 0.7 * reach)
+    closure = (geom[..., :1] * geom[..., 1:]).sqrt()
+    desired = 1.0 - (actual - ref).abs()
+    # Use actual load, with a gradient for matching the pre-grip configuration.
+    contact = (forces / 4.0).clamp(0.0, 1.0)
+    loaded = contact.amax(-1, keepdim=True)
+    value = closure * (0.2 + 0.8 * desired) * (0.4 + 0.6 * loaded)
+    weight = 1 + labels[..., 1:].float()
+    hand = (value * weight).sum(-1) / weight.sum(-1)
+    active = labels.any(-1)
+    return (hand * active).sum(-1) / active.sum(-1).clamp_min(1)

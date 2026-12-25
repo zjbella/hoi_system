@@ -16,7 +16,7 @@ for stage in teacher student1 student2 student3; do
   export RUN_DIR="$root/$stage" AA_RUN_STATE_DIR="$root/$stage/completion"
   mkdir -p "$AA_RUN_STATE_DIR"
   if [[ -s "$RUN_DIR/final.pt" ]];then prev=$RUN_DIR/final.pt; continue;fi
-  export TASK_NAME=G1HoiObjTrackV2 CROSS_MODE_PROBABILITY=0
+  export TASK_NAME=${TRACK_TASK:-G1HoiObjTrackV2} CROSS_MODE_PROBABILITY=0
   cmd=(bash scripts/train_minimal_stage.sh "$stage")
   args=("+task.observation.mode.hand_request.command_dim=${PROGRAM_DIM:-195}" algo.tracking_prior=true algo.gru_reads_mode=true 'algo.condition_keys=[longterm,mode]'
      '~task.observation.extero.object_goal_progress' '~task.observation.extero.target_pos_b'
