@@ -1,7 +1,7 @@
 """Conditional flow matching on SHORT PHYSICAL RESPONSES.
 
 The pretraining prior remains independently reproducible. Compare the executed
-pose at first load with the REQUEST that elicited the behavior. The latter avoids
+pose at the confirmed request with the REQUEST that elicited the behavior. The latter avoids
 substituting the policy's tracking bias for a command. The auxiliary target always
 comes from the simulator. Only training families contribute any flow targets.
 No reference clip, index or simulator is used in the sampling function.
@@ -153,7 +153,7 @@ def feedback(p, y, m, condition="full"):
     return x, extra, a, b, weight.astype("f"), p["host"][ix]
 
 
-def accepted_requests(p, y, _, condition="full"):
+def accepted_requests(p, y, motion, condition="full", source="request"):
     """Advantage-weighted flow on proposed clips with *measured* effect targets.
 
     Jointly predict a 300 ms translation, SO(3) log, sustained minimum clearance
@@ -178,6 +178,26 @@ def accepted_requests(p, y, _, condition="full"):
         y["requested_held_lift"][ix],
         np.minimum(y["loaded_seconds"][ix], 3.0),
     )
+    if source in ("realized", "mixture"):
+        # Same accepted rows and importance weights for the measured-control
+        # experiment. Only replace the trajectory, never the outcome or context.
+        if motion is None or "event_tick" not in motion:
+            raise ValueError(
+                "Collect synchronized physical motion before comparing clip sources"
+            )
+        rows = motion["rows"]
+        assert (p["split"][rows] == 0).all()
+        loc = np.searchsorted(rows, ix)
+        assert np.array_equal(rows[loc], ix) and motion["motion_valid"][loc].all()
+        np.testing.assert_array_equal(motion["event_tick"][loc], y["contact_time"][ix])
+        actual = transform(motion_features(motion["motion"][loc]), b)
+        # The .3 s part of supervision must equal the measured end knot.
+        np.testing.assert_allclose(actual[:, 12, 62:65], extra[:, :3], atol=2e-4)
+        rel = rot6(actual[:, 12, 65:71])
+        err = Rotation.from_matrix(rel).inv() * Rotation.from_rotvec(extra[:, 3:6])
+        assert (err.magnitude() < 0.002).all()
+        if source == "realized":
+            x = actual
     z = (
         utility(event_matrix(y))[ix]
         + 0.55 * y["first_region"][ix]
@@ -190,7 +210,14 @@ def accepted_requests(p, y, _, condition="full"):
         {k: p[k][ix] for k in ("task", "mass_ratio", "clock") if k in p}, condition
     )
     assert np.isfinite(x).all() and (w > 0).all()
-    return x, extra, a, j, w.astype("f"), p["host"][ix]
+    values = (x, extra, a, j, w.astype("f"), p["host"][ix])
+    if source == "mixture":
+        # Entire trajectories, never interpolate two different grasps.
+        return (
+            np.concatenate([x, actual]),
+            *(np.concatenate([v, v]) for v in values[1:]),
+        )
+    return values
 
 
 def norm(x, floor):
@@ -227,8 +254,12 @@ def fit(
     actors = {str(y["checkpoint"]) for _, y, _ in pairs}
     profiles = {str(y["physics"]) for _, y, _ in pairs}
     assert len(actors) == len(profiles) == 1
-    selector = {"executed": feedback, "request": accepted_requests}[target]
-    records = [selector(p, y, m, condition) for p, y, m in pairs]
+    if target == "executed":
+        records = [feedback(p, y, m, condition) for p, y, m in pairs]
+    elif target in ("request", "realized", "mixture"):
+        records = [accepted_requests(p, y, m, condition, target) for p, y, m in pairs]
+    else:
+        raise ValueError(target)
     x, extra, a, b, w, h = [torch.from_numpy(np.concatenate(t)) for t in zip(*records)]
     if len(x) < 32:
         raise ValueError("Insufficient physically executed training clips")
@@ -352,7 +383,9 @@ def load_groups(dirs, actor, target="executed"):
             (
                 read(d / "pool.npz"),
                 read(d / (actor + ".npz")),
-                read(d / (actor + ".motions.npz")) if target == "executed" else None,
+                read(d / (actor + ".motions.npz"))
+                if target in ("executed", "realized", "mixture")
+                else None,
             )
         )
     return pairs

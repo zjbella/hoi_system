@@ -23,9 +23,13 @@ from trial_report import cluster, verify
 
 K = 8
 METHODS = ("no_goal", "no_mass", "no_effect", "full")
+SOURCES = ("requested", "realized", "mixture")
 METRICS = (
     "contact",
     "first_region",
+    "settled_request",
+    "settled_joint",
+    "quiet_end",
     "joint",
     "first_joint",
     "stable",
@@ -69,7 +73,34 @@ def train(d, actor):
         print("Matched", name, ck["count"])
 
 
-def choices(d, out, seed, variant):
+def train_sources(d, actor, groups):
+    """Equal-budget comparison on exactly the same physical experiences."""
+    base = load(d / "model/response_flow.pt")
+    pairs = load_groups(groups, actor, "realized")
+    for name in SOURCES:
+        f = d / name / "response_flow.pt"
+        if not f.is_file():
+            ck = fit(
+                pairs,
+                steps=base["steps"],
+                seed=base["seed"],
+                target=("request" if name == "requested" else name),
+            )
+            f.parent.mkdir(exist_ok=True)
+            torch.save(ck, f)
+        else:
+            ck = load(f)
+        if name == "requested":
+            count = ck["count"]
+            mu = ck["mu"]
+        assert ck["actor"] == base["actor"]
+        assert ck["count"] == count * (2 if name == "mixture" else 1)
+        # A PCA axis can flip sign without changing its subspace. Check the raw part.
+        torch.testing.assert_close(ck["mu"][:-8], mu[:-8], atol=1e-4, rtol=1e-4)
+        print(name, ck["count"], flush=True)
+
+
+def choices(d, out, seed, variant, methods=METHODS):
     if (out / "pool.npz").is_file():
         raise FileExistsError(out)
     p = np.load(d / "factor/pool.npz")
@@ -90,11 +121,11 @@ def choices(d, out, seed, variant):
     links = np.load("configs/links.npz")
     sets = []
     stored = {
-        "methods": np.asarray(METHODS),
+        "methods": np.asarray(methods),
         "profile": np.asarray(selector["profile"]),
         "seed": np.asarray(seed),
     }
-    for b, name in enumerate(METHODS):
+    for b, name in enumerate(methods):
         ck = load(d / ("model" if name == "full" else name) / "response_flow.pt")
         assert ck["actor"] == selector["actor"] == fresh["actor"]
         assert ck["profile"] == selector["profile"] == fresh["profile"]
@@ -137,7 +168,7 @@ def choices(d, out, seed, variant):
         mode_id=lane % K,
         policy=np.asarray(selector["actor"]),
     )
-    lanes = np.stack([stored[method + "_refreshed"] for method in METHODS], axis=1)
+    lanes = np.stack([stored[method + "_refreshed"] for method in methods], axis=1)
     p["film"] = (
         (p["split"] == 2)
         & (p["mass_ratio"] == 1)
@@ -158,7 +189,9 @@ def choices(d, out, seed, variant):
 
 def report(out, actor):
     p, y, a = verify(out, actor)
-    ids = np.arange(len(p["host"])).reshape(-1, len(METHODS) * K)
+    methods = tuple(a["methods"].tolist())
+    base_method = "full" if "full" in methods else "requested"
+    ids = np.arange(len(p["host"])).reshape(-1, len(methods) * K)
     row = ids[:, 0]
     cases = np.arange(len(row))
     assert np.all(p["case"][ids] == cases[:, None])
@@ -166,7 +199,7 @@ def report(out, actor):
 
     def pick(name, ranker):
         if ranker == "uniform":
-            b = METHODS.index(name)
+            b = methods.index(name)
             return ids[:, b * K : (b + 1) * K]
         return ids[cases, a[name + "_" + ranker]]
 
@@ -189,13 +222,13 @@ def report(out, actor):
             subset = {"n": n, "methods": {}, "contrasts": {}}
             family = p["host"][row[ok]] // 5
             for ranker in ("uniform", "geometry", "original", "refreshed"):
-                for name in METHODS:
+                for name in methods:
                     ix = pick(name, ranker)[ok]
                     key = name + "_" + ranker
                     subset["methods"][key] = summarize(y, ix)
-                    if name != "full" and ranker in ("uniform", "refreshed"):
-                        z = pick("full", ranker)[ok]
-                        subset["contrasts"]["full vs " + key] = {
+                    if name != base_method and ranker in ("uniform", "refreshed"):
+                        z = pick(base_method, ranker)[ok]
+                        subset["contrasts"][base_method + " vs " + key] = {
                             m: cluster(
                                 y[m][z].reshape(n, -1).mean(1),
                                 y[m][ix].reshape(n, -1).mean(1),
@@ -227,11 +260,20 @@ if __name__ == "__main__":
     ap.add_argument("--seed", type=int, default=1447)
     ap.add_argument("--variant", choices=("transfer", "oblique"), default="transfer")
     ap.add_argument("--report", action="store_true")
+    ap.add_argument(
+        "--sources",
+        type=Path,
+        nargs="+",
+        help="Synchronized physical request and response groups",
+    )
     args = ap.parse_args()
     torch.set_num_threads(3)
-    out = args.base / ("causal_" + args.variant)
+    out = args.base / (("sources_" if args.sources else "causal_") + args.variant)
     if args.report:
         report(out, args.actor)
+    elif args.sources:
+        train_sources(args.base, args.actor, args.sources)
+        choices(args.base, out, args.seed, args.variant, SOURCES)
     else:
         train(args.base, args.actor)
         choices(args.base, out, args.seed, args.variant)

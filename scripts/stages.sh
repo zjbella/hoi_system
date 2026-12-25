@@ -30,7 +30,7 @@ for stage in teacher student1 student2 student3; do
     student2) frames=600000000;export CROSS_MODE_PROBABILITY=.45
       args+=(task.observation.mode.hand_request.tracking_only=false task.reward.object.hand_execution.weight=2.0);;
     student3) frames=900000000;export CROSS_MODE_PROBABILITY=.60
-      args+=(task=G1HoiObjTransport algo.goal_only_ppo=true '~task.termination.goal_success');;
+      args+=(task=G1HoiObjTransport task.observation.mode.hand_request.goal_damping="${GOAL_DAMPING:-true}" algo.goal_only_ppo=true '~task.termination.goal_success');;
   esac
   if [[ $stage == student3 && ! -s outputs/body.pt ]];then python scripts/fit_body_score.py;fi
   case $stage in

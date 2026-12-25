@@ -13,6 +13,9 @@ TITLES = {
     "no_mass_refreshed": "No mass in flow",
     "no_effect_refreshed": "No effect loss",
     "full_refreshed": "Full flow",
+    "requested_refreshed": "Requested clips",
+    "realized_refreshed": "Executed clips",
+    "mixture_refreshed": "Combined data",
     "rule": "Goal rule",
     "first": "Fixed C0",
     "fixed_effects": "Fixed | selector",
@@ -139,6 +142,12 @@ if __name__ == "__main__":
         == ["rule", "anchor_effects", "response_effects", "union_effects"]
     ):
         args.methods = ["rule", "anchor_effects", "response_effects", "updated_effects"]
+    if "requested" in np.load(args.directory / "decisions.npz")["methods"]:
+        args.methods = [
+            "requested_refreshed",
+            "realized_refreshed",
+            "mixture_refreshed",
+        ]
     if args.causal:
         args.methods = [
             "no_goal_refreshed",

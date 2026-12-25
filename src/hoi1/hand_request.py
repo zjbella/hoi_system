@@ -36,6 +36,7 @@ class hand_request(ObservationV2):
         command_dim: int = 195,
         transport: bool = False,
         effects_curriculum: bool = False,
+        goal_damping: bool = False,
         sampling: str = "fixed",
         flip_probability: float = 0.0,
         arm_points: bool = False,
@@ -85,6 +86,7 @@ class hand_request(ObservationV2):
         self.command_dim = command_dim
         self.program = program
         self.transport = transport
+        self.goal_damping = bool(goal_damping and effects_curriculum)
         self.effects_curriculum = bool(effects_curriculum and transport and not paired)
         if effects_curriculum and (not transport or not program):
             raise ValueError("Physical effect curriculum needs the transport task")

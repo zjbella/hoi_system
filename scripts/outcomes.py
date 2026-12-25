@@ -29,6 +29,9 @@ EVENTS = (
 )
 RELIABILITY = EVENTS + ("first_joint", "end_stable", "retained_lift", "lost_lift")
 SUPPORT = RELIABILITY + ("supported_lift", "end_supported", "tipped", "dropped")
+# Preserve legacy head names exactly. For new cohorts the same two weights
+# score an early grip by its location, not by whether it predated the cue.
+SETTLED = SUPPORT[:8] + ("settled_request", "early_other") + SUPPORT[10:]
 HORIZONS = (15, 30, 50)
 # xyz displacement / rotation vector / minimum vertex clearance / joint load fraction
 SCALE = np.array([0.25, 0.25, 0.25, 0.55, 0.55, 0.55, 0.30, 1.0], "f")
@@ -129,11 +132,12 @@ def physical(y):
 
 def event_matrix(y, labels=None):
     if labels is None:
-        labels = (
-            SUPPORT
-            if "supported_lift" in y
-            else (RELIABILITY if "lost_lift" in y else EVENTS)
-        )
+        if "settled_request" in y and "supported_lift" in y:
+            labels = SETTLED
+        elif "supported_lift" in y:
+            labels = SUPPORT
+        else:
+            labels = RELIABILITY if "lost_lift" in y else EVENTS
     return columns(*(y[k] for k in labels))
 
 
@@ -218,7 +222,7 @@ def fit(pairs, kind="effects", seeds=(3, 17, 38), epochs=110, canonical=True):
     assert len(profile) == len(dim) == len(actor) == 1
     labels = RELIABILITY if all("lost_lift" in y for _, y in pairs) else EVENTS
     if all("supported_lift" in y for _, y in pairs):
-        labels = SUPPORT
+        labels = SETTLED if all("settled_request" in y for _, y in pairs) else SUPPORT
     width = len(labels)
     data = [pack(p, y, kind == "blind", labels, canonical, kind) for p, y in pairs]
     x, j, s, e, m, v = [torch.from_numpy(np.concatenate(t)) for t in zip(*data)]
@@ -354,6 +358,8 @@ METRICS = (
     "contact",
     "aligned",
     "first_region",
+    "settled_request",
+    "settled_joint",
     "clean_contact",
     "goal",
     "joint",
@@ -361,6 +367,7 @@ METRICS = (
     "aligned_joint",
     "stable",
     "end_stable",
+    "quiet_end",
     "retained_lift",
     "supported_lift",
     "end_supported",

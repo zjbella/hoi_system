@@ -10,21 +10,22 @@ feedback="$root/stage2_feedback"
 s2=$(realpath -e "$root/student2/final.pt")
 test -s "$feedback/replay/feedback.npz"
 test -s "$feedback/matched/student2.reset.npz"
-export CARDS=${CARDS:-2,3} NENV=${NENV:-8192} S3_UPDATES=${S3_UPDATES:-300}
+export CARDS=${CARDS:-2,3} NENV=${NENV:-8192} S3_UPDATES=${S3_UPDATES:-240}
 export HOI_PHYSICS=weave FRESH_FEEDBACK=0
 unset STOP_AFTER LOOP_EVAL FIDELITY TEACHER_SAMPLER
 mkdir -p "$root/comparison"
 exec 8>"$root/comparison/lock"
 flock -n 8
-for variant in ${CASES:-compact wide no_replay};do
+for variant in ${CASES:-compact wide no_replay no_damping};do
     name="$parent/comparison/$variant"
     here="$PWD/outputs/$name"
     mkdir -p "$here/student2"
-    export TRAIN_REPLAY="$feedback/replay" PROGRAM_DIM=33
+    export TRAIN_REPLAY="$feedback/replay" PROGRAM_DIM=33 GOAL_DAMPING=true
     case $variant in
         compact) ;;
         wide) export PROGRAM_DIM=195 ;;
         no_replay) export TRAIN_REPLAY=off ;;
+        no_damping) export GOAL_DAMPING=false ;;
         *) echo "Unknown variant $variant" >&2; exit 1 ;;
     esac
     for stage in teacher student1;do

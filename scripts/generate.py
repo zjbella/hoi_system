@@ -152,14 +152,18 @@ def binding(z, clock, mass, head):
     )
 
 
-def deploy(x, head, flow, k=8, seed=370, links="configs/links.npz", repair=0):
+def deploy(
+    x, head, flow, k=8, seed=370, links="configs/links.npz", repair=0, noise_group=None
+):
     if head["profile"] != flow["profile"] or head["actor"] != flow["actor"]:
         raise ValueError(
             "Calibrate the response flow and selector for the same executor and physics"
         )
     z, mass, clock = state(x)
     c = task(z)
-    p = physical_set(c, mass, clock, flow, k, seed, np.load(links), repair)
+    p = physical_set(
+        c, mass, clock, flow, k, seed, np.load(links), repair, noise_group=noise_group
+    )
     f = posterior(p, head, len(c))
     out = choose(p, f, len(c))
     out.update(

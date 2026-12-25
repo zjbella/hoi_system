@@ -7,6 +7,7 @@ import torch
 from compact import compact
 from effects import (
     clearance,
+    extract_responses,
     inverse,
     logmap,
     multiply,
@@ -149,6 +150,22 @@ def check():
     )
     for k in ["partial", "carry", "effect_15", "held_lift", "clearance_goal"]:
         torch.testing.assert_close(data[k], alt[k], atol=1e-6, rtol=1e-4)
+    # The recorded middle knot is the same third confirmed touch used by the
+    # physical-effect targets, even when a different grip started earlier.
+    seq = torch.zeros(90, 3, 67)
+    seq[..., 3] = 1
+    seq[..., 63] = 1
+    seq[..., 60] = torch.arange(90)[:, None] * 0.01
+    seen = torch.ones(90, 3, dtype=torch.bool)
+    seen[70:, 1] = False
+    match = torch.zeros_like(seen)
+    match[56:60, :2] = True
+    clips = extract_responses(list(seq.unbind(0)), seen, match)
+    assert clips["motion_valid"].tolist() == [True, False, False]
+    assert clips["event_tick"].tolist() == [57, 57, -1]
+    torch.testing.assert_close(
+        clips["motion"][0, [0, 9, 12], 60], torch.tensor([0.11, 0.56, 0.71])
+    )
     print(
         "PASS compact symmetry, quaternion, causality, partial progress, load, drop, tip, fall, censoring, yaw"
     )

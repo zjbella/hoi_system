@@ -14,6 +14,7 @@ observation:
       program: true
       transport: true
       effects_curriculum: true
+      goal_damping: true
 reward:
   regularization:
     smp_guidance_reward: {weight: 0.0}

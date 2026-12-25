@@ -144,7 +144,7 @@ vertices = np.asarray(
 )
 
 
-def render(path, cases, step=2, show_goal=False, panel=None):
+def render(path, cases, step=2, show_goal=False, panel=None, scene_name=None):
     scenes = list(cases)
     bar = 94
     height = bar + H + 252 + 62 + (panel.height if panel else 0)
@@ -159,6 +159,7 @@ def render(path, cases, step=2, show_goal=False, panel=None):
             rt.ren = ren
             for k, (i, titles, lanes, clock, note) in enumerate(scenes):
                 assert len(lanes) == len(titles) == n
+                name = str(names[i]) if scene_name is None else scene_name(i)
                 end = max(len(x) - 1 for x, g in lanes)
                 v = lanes[0][0][0]
                 az = float(np.degrees(np.arctan2(*(v[60:62] - v[:2])[::-1])) + 119)
@@ -176,7 +177,7 @@ def render(path, cases, step=2, show_goal=False, panel=None):
                     )
                     draw.text(
                         (n * W // 2, 11),
-                        f"{names[i].replace('sub17_smalltable_', '')}    /    {note}",
+                        f"{name.replace('sub17_smalltable_', '')}    /    {note}",
                         anchor="ma",
                         font=bold,
                         fill="#E0EBFA",
@@ -201,7 +202,7 @@ def render(path, cases, step=2, show_goal=False, panel=None):
                         if not cache[j] or cache[j][0] != pos:
                             side = (
                                 -55
-                                if pairs["active"][i].all()
+                                if scene_name is not None or pairs["active"][i].all()
                                 else (-65 if pairs["active"][i, 1] else -164)
                             )
                             cache[j] = (
@@ -252,7 +253,7 @@ def render(path, cases, step=2, show_goal=False, panel=None):
                 table.append(
                     {
                         "host": int(i),
-                        "name": str(names[i]),
+                        "name": name,
                         "note": note,
                         "titles": titles,
                         "start": first / fps,

@@ -205,6 +205,9 @@ def evaluate(cfg: TrainConfig):
             alternate_center = controls[:, [1, 0]].reshape(-1, 2, 2, 3)
             other_center = controls[:, 0:1].expand(-1, k, 2, 3).clone()
             other_center[:, :2] = alternate_center
+            if k == 4 and np.array_equal(pool["detail"][::4], pool["detail"][3::4]):
+                # Matched four-lane pool: the fourth is A repeated. Its foil is B too.
+                other_center[:, 3] = controls[:, 1]
             other_center = other_center.reshape(-1, 2, 3)
         original = r.score
         # Diagnostic only for older actors. V2 requires matching the requested approach direction.
@@ -412,7 +415,8 @@ def evaluate(cfg: TrainConfig):
             )
         out = Path(os.environ["LOOP_RESULT"])
         if collect:
-            info = effects.extract_responses(snapshots, live, both)
+            info = effects.extract_responses(snapshots, live, event)
+            assert torch.equal(info["event_tick"], result["contact_time"])
             # Keep training-only clips in a separate file. Never fit a motion basis
             # on validation or held-out scene trajectories.
             fit = np.flatnonzero(pool["split"] == 0)

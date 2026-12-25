@@ -184,6 +184,16 @@ def first_grip(r, bilateral, region, phase):
     return loaded
 
 
+def capture_scale(velocity, omega):
+    """Discourage sweeping through the tolerance set. Never reward resting away from the goal.
+
+    Reallocate (not independently add) pose reward. Scale is 1.25 on
+    the half-speed contour, 1.60 at rest and asymptotically 0.90 in transit.
+    """
+    kinetic = velocity.square().sum(-1) / 0.18**2 + omega.square().sum(-1) / 0.50**2
+    return 0.90 + 0.70 / (1 + kinetic)
+
+
 def reward(r, touched, active, first, stable, phase, progress, angle, goal, region):
     c = r.command_manager
     force = touched.any(-1)
@@ -222,6 +232,9 @@ def reward(r, touched, active, first, stable, phase, progress, angle, goal, regi
     # A ground-level placement may justifiably be released. Do not award a
     # full airborne success bonus for a launch or resting on the robot's torso.
     support_weight = 1.0 - 0.85 * (lift & ~loaded).float()
+    pose_scale = (
+        capture_scale(c.obj_lin_vel_w, c.obj_ang_vel_w) if r.goal_damping else 1.25
+    )
     avoid = (
         0.50 * (loaded & (phase < -10) & r.switched)
         + 0.35 * (loaded & ~r.acquired & r.switched)
@@ -231,7 +244,7 @@ def reward(r, touched, active, first, stable, phase, progress, angle, goal, regi
         trust
         * (
             6 * first.float()
-            + r.acquired * (28 * progress + 1.25 * goal.float() * support_weight)
+            + r.acquired * (28 * progress + pose_scale * goal.float() * support_weight)
             + 0.65 * useful
             + 0.50 * (r.partial_run >= 10)
             + 6 * newly_partial.float()

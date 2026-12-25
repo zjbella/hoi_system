@@ -7,7 +7,17 @@ from types import SimpleNamespace
 import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src/hoi1"))
-from transport import elevation, first_grip, fresh, reset, reward, targets, tilt, yaw
+from transport import (
+    capture_scale,
+    elevation,
+    first_grip,
+    fresh,
+    reset,
+    reward,
+    targets,
+    tilt,
+    yaw,
+)
 
 
 def box():
@@ -40,6 +50,14 @@ def check():
         atol=1.0e-6,
         rtol=1e-6,
     )
+    trials = torch.tensor(
+        [[0.0, 0.0, 0.0], [0.18, 0.0, 0.0], [0.0, 0.0, 0.0], [0.18, 0.0, 0.0]]
+    )
+    spin = torch.zeros_like(trials)
+    spin[2:, 2] = 0.50
+    slow = capture_scale(trials, spin)
+    torch.testing.assert_close(slow[:3], torch.tensor([1.60, 1.25, 1.25]))
+    assert slow[3] < 1.25
     ids = torch.arange(n)
     command = SimpleNamespace(
         object_pos_w=goal.clone(),
@@ -52,9 +70,12 @@ def check():
         env=SimpleNamespace(episode_origin=torch.zeros_like(pos)),
         obj_pos_w=pos.clone(),
         obj_quat_w=q,
+        obj_lin_vel_w=torch.zeros_like(pos),
+        obj_ang_vel_w=torch.zeros_like(pos),
     )
     r = SimpleNamespace(
         command_manager=c,
+        goal_damping=True,
         vertices=v,
         feedback_row=ids * 0 - 1,
         feedback_goal=goal.clone(),

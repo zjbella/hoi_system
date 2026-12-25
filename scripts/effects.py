@@ -202,10 +202,28 @@ def physical_metrics(
     ]
     supported = held_pose & (force_count >= 8)
     sustained_support = lifted & supported.any(0)
+    # A policy can pass through the goal while walking. Check ALL final 25
+    # frames relative to the last object pose and require load for high goals.
+    finish = pose[final_index, torch.arange(len(mass), device=live.device)]
+    tail = live & (sample > final_index - 25)
+    drift = peak((pose[..., :3] - finish[:, :3]).norm(dim=-1), tail)
+    spin = peak(
+        2 * (pose[..., 3:] * finish[:, 3:]).sum(-1).abs().clamp(max=1).acos(), tail
+    )
+    stopped = (
+        last(hold)
+        & (drift <= 0.05)
+        & (spin <= 0.15)
+        & (~lifted | last(supported))
+        & ~fall
+    )
     tipped = end_tilt > 1.0
     low_end = last(bottom) < 0.40 * dst_bottom
     lost = (achieved_height | sustained_support) & (low_end | tipped | fall)
     out = {
+        "quiet_end": stopped,
+        "end_drift_m": drift,
+        "end_drift_rad": spin,
         "end_clearance": last(bottom),
         "end_tilt": end_tilt,
         "goal_clearance": dst_bottom,
@@ -349,17 +367,17 @@ class Trace:
         )
 
 
-def extract_responses(snapshots, live, both):
-    """Compact physical clips at FIRST bilateral load, even if outside the request window.
+def extract_responses(snapshots, live, event):
+    """Measured 50 Hz states subsampled to 10 Hz around the first confirmed cue.
 
-    Preserve per-hand action supervision separately from these traces. No reward or
-    future robot state is consumed at deployment. The contact index 9 is the FIRST
-    tick of the three-frame bilateral run. It need not be the scheduled cue.
+    An earlier bilateral force may be unrelated to the selected region. Use
+    the same third consecutive in-window tick as effect_15/30/50. Save actual
+    whole-body motion. Do not splice a demonstrated approach to a measured tail.
     """
     t, n = live.shape
-    run = streak(both.bool() & live, 3)
+    run = event.bool() & live
     col = torch.arange(n, device=live.device)
-    tick = run.float().argmax(0) - 2
+    tick = run.float().argmax(0).long()
     knots = tick[:, None] + torch.arange(-45, 16, 5, device=live.device)
     valid = run.any(0) & (tick >= 45) & (tick + 15 < live.sum(0))
     x = torch.stack(snapshots)[knots.clamp(0, t - 1), col[:, None]]
@@ -369,5 +387,5 @@ def extract_responses(snapshots, live, both):
     return {
         "motion": x,
         "motion_valid": valid,
-        "first_touch_tick": torch.where(run.any(0), tick + 1, -1),
+        "event_tick": torch.where(run.any(0), tick + 1, -1),
     }
