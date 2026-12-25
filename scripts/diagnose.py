@@ -11,6 +11,8 @@ from trial_report import cluster
 EVENTS = (
     "contact",
     "first_region",
+    "settled_request",
+    "settled_joint",
     "first_aligned",
     "aligned",
     "other_then_requested",
@@ -175,7 +177,12 @@ def factor(p, y, ok):
         pair["low_slide_and_raise"] = int(
             (xy & lift & (y["clearance_peak"][a] <= 0.05)).sum()
         )
-        pair["lift_lost_after_partial"] = int((lift & ~y["end_stable"][b]).sum())
+        for target in ("supported_lift", "end_supported", "partial", "first_joint"):
+            if target in y:
+                pair["slide_and_" + target] = int(
+                    (xy & y[target][b] & (y["clearance_peak"][a] <= 0.05)).sum()
+                )
+        pair["lift_not_strict_at_end"] = int((lift & ~y["end_stable"][b]).sum())
         pair["first_slide_and_raise"] = int(
             (xy & lift & y["first_region"][a] & y["first_region"][b]).sum()
         )
@@ -196,10 +203,15 @@ def factor(p, y, ok):
         "contact",
         "height_only",
         "physical_lift",
+        "supported_lift",
+        "end_supported",
+        "first_joint",
         "joint",
         "stable",
         "partial",
     ):
+        if key not in y:
+            continue
         pass_ = y[key][lift]
         s["load_response"][key] = {
             "n": len(pass_),

@@ -17,9 +17,10 @@ TITLES = {
     "first": "Fixed C0",
     "fixed_effects": "Fixed | selector",
     "anchor_effects": "Prior | selector",
-    "response_effects": "Flow | selector",
+    "response_effects": "Flow R1",
     "response_geometric": "Flow | geometry",
-    "union_effects": "All 24 | selector",
+    "union_effects": "Pooled proposals",
+    "updated_effects": "Flow R2",
 }
 
 
@@ -115,6 +116,13 @@ if __name__ == "__main__":
         help="Compare the four generators using a common refreshed selector.",
     )
     args = ap.parse_args()
+    if (
+        "union_effects" in args.methods
+        and "updated" in np.load(args.directory / "decisions.npz")["methods"]
+        and args.methods
+        == ["rule", "anchor_effects", "response_effects", "union_effects"]
+    ):
+        args.methods = ["rule", "anchor_effects", "response_effects", "updated_effects"]
     if args.causal:
         args.methods = [
             "no_goal_refreshed",

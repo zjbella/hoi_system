@@ -2,7 +2,7 @@
 
 The reference corpus supplies *initial states only*. x,y, yaw, goal magnitude and
 mass are intervened on. Each of three methods has its own 8-candidate budget.
-The 24-way union is reported separately and must not be compared as equal cost.
+The union of all proposals is reported separately and must not be compared as equal cost.
 """
 
 import argparse
@@ -73,10 +73,13 @@ def summarize(train, actor):
     return stats, str(y["checkpoint"]), str(y["physics"])
 
 
-def produce(out, directory, train, actor, model, seed, variant, repair, scope):
+def produce(
+    out, directory, train, actor, model, seed, variant, repair, scope, refresh=None
+):
     if (out / "pool.npz").exists():
         raise FileExistsError("Use a new trial directory.")
-    head = load(directory / "effects.pt")
+    ranker = directory if refresh is None else refresh
+    head = load(ranker / "effects.pt")
     flow = load(directory / "response_flow.pt")
     table, policy, profile = summarize(train, actor)
     assert (
@@ -98,6 +101,17 @@ def produce(out, directory, train, actor, model, seed, variant, repair, scope):
     conditioned = pretrained(c, mass, clock, model, K, seed + 2, names)
     new = physical_set(c, mass, clock, flow, K, seed + 3, names, repair)
     sets = [old, conditioned, new]
+    methods = METHODS
+    if refresh is not None:
+        rec = load(refresh / "response_flow.pt")
+        assert rec["actor"] == policy and rec["profile"] == profile
+        assert rec["seed"] == flow["seed"] and rec["steps"] == flow["steps"]
+        assert rec["target"] == flow["target"] == "request"
+        # Same as the first physical round, with additional successful
+        # requests from the newly generated training scenes. Identical budget.
+        later = physical_set(c, mass, clock, rec, K, seed + 3, names, repair)
+        sets.append(later)
+        methods = METHODS + ("updated",)
     p = {
         key: np.concatenate(
             [s[key].reshape(n, K, *s[key].shape[1:]) for s in sets], axis=1
@@ -124,13 +138,17 @@ def produce(out, directory, train, actor, model, seed, variant, repair, scope):
         "variant": np.array(variant),
         "profile": np.array(profile),
         "repair": np.array(repair),
-        "methods": np.asarray(METHODS),
+        "methods": np.asarray(methods),
+        "ranker": np.asarray(str(ranker)),
+        "events": np.asarray(head.get("events", ())),
         "response_sample": new["predicted_response"],
     }
+    if refresh is not None:
+        decisions["updated_sample"] = later["predicted_response"]
     for kind in ("effects", "blind", "score"):
-        ck = load(directory / (kind + ".pt"))
+        ck = load(ranker / (kind + ".pt"))
         assert ck["actor"] == policy
-        for i, (name, s) in enumerate(zip(METHODS + ("union",), sets + [p])):
+        for i, (name, s) in enumerate(zip(methods + ("union",), sets + [p])):
             base = i * K if name != "union" else 0
             f = posterior(s, ck, n)
             key = name + "_" + kind
@@ -166,6 +184,7 @@ def produce(out, directory, train, actor, model, seed, variant, repair, scope):
                 "anchor_effects",
                 "response_effects",
                 "union_effects",
+                *(("updated_effects",) if refresh is not None else ()),
             )
         ],
         axis=1,
@@ -225,5 +244,10 @@ if __name__ == "__main__":
         "--scope", choices=["all", "val", "test", "feedback"], default="all"
     )
     parser.add_argument("--repair", type=int, default=0)
+    parser.add_argument(
+        "--refresh",
+        type=Path,
+        help="Additional flow with newly executed requests. Use the same refreshed selector for all methods.",
+    )
     torch.set_num_threads(3)
     produce(**vars(parser.parse_args()))

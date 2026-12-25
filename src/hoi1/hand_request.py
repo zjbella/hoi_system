@@ -541,7 +541,10 @@ class hand_request(ObservationV2):
         if self.paired:
             cross = env_ids % 3 == 2
             d = self.pair_donor[h]
-            if hasattr(self, "pool_host"):
+            if hasattr(self, "probe_start"):
+                cross = torch.zeros_like(cross)
+                d = h
+            elif hasattr(self, "pool_host"):
                 cross = torch.ones_like(cross)
                 d = env_ids + self.pool_offset
         else:

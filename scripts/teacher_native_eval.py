@@ -52,6 +52,15 @@ def main(cfg: TrainConfig):
     req = c.hand_request
     assert req.tracking_only and req.paired
     req.pool_host = torch.arange(len(req.families), device=req.device)
+    window_test = os.getenv("PROBE_WINDOWS") == "1"
+    from hoi1.restarts import PROBES, probe
+
+    if window_test:
+        r = req.pool_host
+        offsets = probe(req.onset[r], req.event[r], req.eval_goal[r])
+        req.pool_host = r.repeat_interleave(len(PROBES))
+        req.probe_start = offsets.flatten()
+        print("Restart diagnostic", PROBES, "NOT a native full-start score", flush=True)
     req.pool_offset = 0
     assert len(req.pool_host) == env.num_envs
     out = Path(os.environ["TEACHER_SAMPLER"])
@@ -59,6 +68,15 @@ def main(cfg: TrainConfig):
     with torch.inference_mode(), set_exploration_type(ExplorationType.MODE):
         td = env.reset()
         assert (req.host == req.choice).all()
+        first = c.time_steps.clone()
+        if window_test:
+            assert torch.equal(first, req.probe_start)
+            assert (
+                c.local_ids + 1 - first == env.base_env.max_episode_length.flatten()
+            ).all()
+            assert (c.ref_obj_pos_w - c.obj_pos_w).norm(dim=-1).max() < 5e-5
+        else:
+            assert (first == 0).all()
         start = c.obj_pos_w.clone()
         dest = c.goal_target.object_pos_w.clone()
         q = c.goal_target.object_quat_w.clone()
@@ -169,19 +187,31 @@ def main(cfg: TrainConfig):
         assert done.all() and torch.equal(timeout, limit == length)
         if record is not None:
             record.save(
-                length, host=host.cpu().numpy(), clock=req.event[host].cpu().numpy()
+                length,
+                host=host.cpu().numpy(),
+                clock=(req.event[host] - first).cpu().numpy(),
+                start_frame=first.cpu().numpy(),
             )
         assert torch.equal(success, length >= 0.9 * limit)
         metrics = {"success": success, "timeout": timeout, **flags}
         report = {}
-        for name, mask in {
+        cohorts = {
             "all": done,
             "timeout": timeout,
             "one_hand": req.active[host].sum(1) == 1,
             "two_hands": req.active[host].sum(1) == 2,
             "held_single": req.held[host] & (req.active[host].sum(1) == 1),
             "held_dual": req.held[host] & req.active[host].all(1),
-        }.items():
+        }
+        if window_test:
+            lane = torch.arange(n, device=req.device) % len(PROBES)
+            cohorts = {
+                f"{label}_{key}": (lane == j) & mask
+                for j, label in enumerate(PROBES)
+                for key, mask in cohorts.items()
+                if key in ("one_hand", "two_hands")
+            }
+        for name, mask in cohorts.items():
             report[name] = {
                 "n": int(mask.sum()),
                 **{k: int((v & mask).sum()) for k, v in metrics.items()},
@@ -196,7 +226,12 @@ def main(cfg: TrainConfig):
             **{
                 k: v.cpu().numpy()
                 for k, v in dict(
-                    host=host, limit=limit, length=length, **metrics, **raw
+                    host=host,
+                    limit=limit,
+                    length=length,
+                    start_frame=first,
+                    **metrics,
+                    **raw,
                 ).items()
             },
         )

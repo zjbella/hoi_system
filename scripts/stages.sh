@@ -25,7 +25,7 @@ for stage in teacher student1 student2 student3; do
   if [[ $ranks == 1 ]];then args+=(algo.use_ddp=false);fi
   if [[ -n $prev ]];then cmd+=("$prev");fi
   case $stage in
-    teacher) frames=1000000000;args+=(algo.teacher_symmetry_coef=0.05);;
+    teacher) frames=1000000000;args+=(algo.teacher_symmetry_coef=0.05 task.command.rsi="${CONTACT_RSI:-false}");;
     student1) frames=300000000;args+=(task.observation.mode.hand_request.tracking_only=true);;
     student2) frames=600000000;export CROSS_MODE_PROBABILITY=.45
       args+=(task.observation.mode.hand_request.tracking_only=false task.reward.object.hand_execution.weight=2.0);;

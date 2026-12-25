@@ -93,7 +93,9 @@ class Controller(nn.Module):
         std = (stat("ssq") - mu.square()).clamp_min(1.0e-5).sqrt()
         self.register_buffer("mean", mu)
         self.register_buffer("std", std)
-        assert len(mu) == 845, "Export the compact 33D executor"
+        self.mode_dim = len(mu) - 812
+        if self.mode_dim not in (33, 195):
+            raise ValueError("Use a V2 checkpoint with width 33 or 195")
         recurrent = s["encoder_student_ema"]
         self.encoder = layers(recurrent, "module.1.module.mlp.")
         self.gru = nn.GRUCell(128, 128)
@@ -139,6 +141,16 @@ class Controller(nn.Module):
         clock = (ticks_left.reshape(-1, 1).float() / 50.0).clamp(-1.0, 2.0)
         offsets = ((wrist - centers) * mask).flatten(1)
         detail_cmd = (torch.cat((forward, opposition, approach), -1) * mask).flatten(1)
+        if self.mode_dim == 195:
+            all_f = d[..., 6:24].reshape(-1, 2, 3, 6, 3)
+            relative = (all_f - d[..., :3].unsqueeze(-2)).flatten(-2)
+            soft = torch.exp(
+                -torch.linalg.vector_norm(all_f - centers[:, :, None, None], dim=-1)
+                / 0.055
+            )
+            detail_cmd = (
+                torch.cat((d[..., :6], relative, soft), -1) * mask.unsqueeze(-1)
+            ).flatten(1)
         return torch.cat((contacts, clock, offsets, detail_cmd), 1)
 
     def forward(
@@ -271,7 +283,7 @@ def export(file, d):
     compiled.save(str(d / "actor.pt"))
     loaded = torch.jit.load(str(d / "actor.pt"))
     for n in (1, 5):
-        inputs = [torch.randn(n, k) for k in (545, 186, 81, 33, 128, 1)]
+        inputs = [torch.randn(n, k) for k in (545, 186, 81, m.mode_dim, 128, 1)]
         inputs[-1] = inputs[-1] > 0
         torch.testing.assert_close(loaded(*inputs), m(*inputs))
     spec = {
@@ -279,11 +291,12 @@ def export(file, d):
             "policy": 545,
             "extero": 186,
             "longterm": 81,
-            "mode": 33,
+            "mode": m.mode_dim,
             "hidden": 128,
             "reset": 1,
         },
         "outputs": {"action": 41, "next_hidden": 128},
+        "reset_semantics": "Use zero observation and hidden tensors with reset=True at the first simulator tick. Then use the measured state and next_hidden.",
         "goal_pose": "[x,y,z,w,qx,qy,qz]",
         "policy_hz": 50,
         "actions": "Normalized joint-position commands. Apply the Isaac JointPosition map before any actuators.",

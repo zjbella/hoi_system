@@ -157,7 +157,7 @@ def evaluate(cfg: TrainConfig):
         if os.getenv("CHECK_CONTROLLER") == "1":
             from export_student import Audit
 
-            assert pool_dim == 33 and policy.cfg.stage == "student2"
+            assert pool_dim in (33, 195) and policy.cfg.stage == "student2"
             audit = Audit(cfg.checkpoint_path, r.device)
         print("Student actor future intervention passed", flush=True)
         done = torch.zeros_like(r.host, dtype=torch.bool)
@@ -368,6 +368,17 @@ def evaluate(cfg: TrainConfig):
             )
         )
         result.update(effects.first_grasp(live, both, correct, faithful, event, t))
+        # A correct early approach is not a switch. Keep the original window-
+        # only definition for historic comparison, and diagnose physical load
+        # before movement independently of when the cue was issued.
+        result["settled_request"] = (
+            result["first_region"]
+            & result["aligned"]
+            & (result["precontact_motion"] <= 0.05)
+        )
+        result["settled_joint"] = (
+            result["settled_request"] & result["aligned_joint"] & ~fall
+        )
         if a_b_controls:
             # Native is tested against B. B and every generated candidate are tested against A.
             other = streak(torch.stack(alternate) & window, 3).any(0)

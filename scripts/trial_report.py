@@ -153,7 +153,18 @@ def tables(p, y, a):
                     ("response_effects", "response_blind"),
                     ("anchor_effects", "anchor_uniform"),
                     ("union_effects", "rule"),
+                    ("updated_effects", "rule"),
+                    ("updated_effects", "updated_uniform"),
+                    ("updated_effects", "updated_geometric"),
+                    ("updated_effects", "anchor_effects"),
+                    ("updated_effects", "updated_score"),
+                    ("updated_effects", "updated_blind"),
+                    ("updated_effects", "response_effects"),
+                    ("updated_uniform", "response_uniform"),
+                    ("updated_uniform", "anchor_uniform"),
                 ]:
+                    if test not in sel:
+                        continue
                     comp = {}
                     for name in (
                         "joint",
@@ -161,7 +172,15 @@ def tables(p, y, a):
                         "partial",
                         "first_joint",
                         "contact",
+                        "end_stable",
+                        "end_supported",
+                        "supported_lift",
+                        "tipped",
+                        "lost_lift",
+                        "fall",
                     ):
+                        if name not in y:
+                            continue
 
                         def per_task(pick, name=name, sub=sub, n=n):
                             return y[name][sel[pick][sub]].reshape(n, -1).mean(1)
@@ -172,7 +191,13 @@ def tables(p, y, a):
                     k: forecast_errors(
                         y, {"effects": a["predicted_effects"]}, sel[k][sub].reshape(-1)
                     )
-                    for k in ("anchor_effects", "response_effects", "union_effects")
+                    for k in (
+                        "anchor_effects",
+                        "response_effects",
+                        "updated_effects",
+                        "union_effects",
+                    )
+                    if k in sel
                 }
             splits[label] = stat
         summary[split_name] = splits

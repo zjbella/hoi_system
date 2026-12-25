@@ -13,6 +13,29 @@ from active_adaptation.envs.mdp.actions.joint import JointPosition
 from active_adaptation.envs.mdp.actions import ActionV2
 
 
+class RestartJointPosition(JointPosition):
+    """Hold the current joints on the one blank tick of a reference restart.
+
+    The usual frame-zero reset and every subsequent learned action are
+    unchanged. This adapter reads the actual joint state, no future action.
+    """
+
+    @override
+    def process_action(self, action):
+        if action is None:
+            return
+        starting = self.env.episode_length_buf.flatten() == 0
+        middle = self.env.command_manager.time_step_offset < 0
+        mask = (starting & middle)[:, None]
+        measured = self.asset.data.joint_pos[:, self.joint_ids]
+        hold = (measured - self.default_joint_pos) / self.action_scaling
+        self.applied_action.copy_(torch.where(mask, hold, self.applied_action))
+        self.action_queue.copy_(
+            torch.where(mask[:, :, None], hold[:, None, :], self.action_queue)
+        )
+        super().process_action(torch.where(mask, hold, action))
+
+
 class MimicJointPosition(JointPosition):
     def __init__(
         self,

@@ -95,9 +95,12 @@ def score(r, pos, touched, active, window, phase, goal):
     if r.effects_curriculum:
         from .transport import reward
 
+        region = (ok.any(-1) | ~active).all(-1)
         return (
             before * hint
-            + reward(r, touched, active, first, stable, phase, progress, angle, goal)
+            + reward(
+                r, touched, active, first, stable, phase, progress, angle, goal, region
+            )
         )[:, None]
     return (
         before * hint

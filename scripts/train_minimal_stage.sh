@@ -11,6 +11,7 @@ extra=("+task.objects.object.physics=$physics" "+task.command.physics=$physics")
 case "$stage" in
   teacher)
     algo=hoi.ppo_distill
+    if [[ ${WARM_RSI:-0} == 1 ]];then extra+=("task.input.action.actions.0._target_=RestartJointPosition");fi
     extra+=("algo.symaug=True" "task.observation.mode.hand_request.tracking_only=true")
     ;;
   student1|student2)

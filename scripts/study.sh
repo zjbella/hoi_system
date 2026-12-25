@@ -12,9 +12,7 @@ bash scripts/calibrate.sh "$actor" "$ck" "$d" feedback
 source scripts/env.sh
 unset LOOP_EVAL LOOP_RESULT EVENT_EVAL TEACHER_SAMPLER FIDELITY_STEPS AA_RUN_STATE_DIR
 export POLICY="$ck" CARD=$card TRAIN_REPLAY=off HOI_PHYSICS=weave PROGRAM_DIM=${PROGRAM_DIM:-33}
-if [[ ! -e "$d/refreshed/scores.json" ]]; then
- python scripts/outcomes.py "$d/refreshed" "$d/factor" "$d/support" "$d/fresh" --actor "$actor" >"$d/refreshed.log"
-fi
+bash scripts/refit.sh "$actor" "$d"
 echo "$(date -Is) refreshed"
 t="$d/causal_$variant"
 if [[ ! -s $t/pool.npz ]];then

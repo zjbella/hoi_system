@@ -28,6 +28,23 @@ def elevation(pos, q, vertices):
     return pos[:, 2] + (up @ vertices.T).amin(1)
 
 
+def tilt(a, b):
+    """Angle between tabletop normals. Pure twist changes the full goal, not support."""
+
+    def up(q):
+        w, x, y, z = q.unbind(-1)
+        return torch.stack(
+            [
+                2 * (x * z + w * y),
+                2 * (y * z - w * x),
+                1 - 2 * (x.square() + y.square()),
+            ],
+            -1,
+        )
+
+    return (up(a) * up(b)).sum(-1).clamp(-1, 1).acos()
+
+
 def fresh(root, obj, q, u):
     """Independent horizontal, vertical or combined yaw and translation targets."""
     direction = normalize(obj[:, :2] - root[:, :2], dim=-1, eps=1.0e-5)
@@ -64,6 +81,8 @@ def initialize(r, c):
     r.target_height = r.base_height.clone()
     r.setup_age = torch.full_like(r.host, -1)
     r.force_run = r.host.clone()
+    r.region_run = r.host.clone()
+    r.first_ok = r.host.bool()
     r.switched = r.host.bool()
     r.early = r.host.bool()
     r.partial_run = r.host.clone()
@@ -138,13 +157,15 @@ def targets(r, c, ids, root, obj, q, progress):
 def reset(r, ids):
     r.setup_age[ids] = -1
     r.force_run[ids] = 0
+    r.region_run[ids] = 0
+    r.first_ok[ids] = False
     r.switched[ids] = False
     r.early[ids] = False
     r.partial_run[ids] = 0
     r.partial_success[ids] = False
 
 
-def first_grip(r, bilateral, matched, phase):
+def first_grip(r, bilateral, region, phase):
     """After first sustained load, allow 100 ms for both regions to settle.
 
     Remember a wrong first grip even if the actor releases and re-grasps.
@@ -153,16 +174,21 @@ def first_grip(r, bilateral, matched, phase):
     r.force_run = torch.where(bilateral, r.force_run + 1, 0)
     loaded = r.force_run >= 3
     r.setup_age = torch.where((r.setup_age >= 0) | loaded, r.setup_age + 1, r.setup_age)
-    r.early |= loaded & (phase < -10)
-    r.switched |= (r.setup_age > 5) & ~matched
+    # The annotated cue is a loaded pose near motion onset, not the first
+    # touch. In 60/135 dual demonstrations, the requested patches are already
+    # touched before the scoring window. Only the timed bonus requires the window.
+    r.region_run = torch.where(bilateral & region, r.region_run + 1, 0)
+    r.first_ok |= (r.region_run >= 3) & (r.setup_age <= 5)
+    r.switched |= (r.setup_age >= 5) & ~r.first_ok
+    r.early |= loaded & r.switched & (phase < -10)
     return loaded
 
 
-def reward(r, touched, active, first, stable, phase, progress, angle, goal):
+def reward(r, touched, active, first, stable, phase, progress, angle, goal, region):
     c = r.command_manager
     force = touched.any(-1)
     bilateral = (force | ~active).all(-1) & ~(force & ~active).any(-1)
-    loaded = first_grip(r, bilateral, r.acquired, phase)
+    loaded = first_grip(r, bilateral, region, phase)
     # A mis-timed or substituted grasp can still recover and earn task credit,
     # but it cannot be as lucrative as a prompt, correct first grasp.
     moved = c.obj_pos_w - c.goal_target.object_initial_pos_w
@@ -188,21 +214,28 @@ def reward(r, touched, active, first, stable, phase, progress, angle, goal):
     r.partial_success |= newly_partial
     # Graded motion progress is useful even without reaching the last centimetres.
     lateral = torch.where(lift, torch.ones_like(off), torch.exp(-off / 0.25))
-    useful = extent.clamp(0, 1) * torch.exp(-angle / 0.70) * lateral * carry
+    # Separate support from twist for high targets. The full pose, including
+    # yaw, remains in the strict goal, the progress potential and the loss.
+    tilt_error = tilt(c.obj_quat_w, c.goal_target.object_quat_w)
+    support_error = torch.where(lift, 0.70 * tilt_error + 0.30 * angle, angle)
+    useful = extent.clamp(0, 1) * torch.exp(-support_error / 0.70) * lateral * carry
+    # A ground-level placement may justifiably be released. Do not award a
+    # full airborne success bonus for a launch or resting on the robot's torso.
+    support_weight = 1.0 - 0.85 * (lift & ~loaded).float()
     avoid = (
-        0.50 * (loaded & (phase < -10))
-        + 0.35 * (loaded & ~r.acquired & (r.setup_age > 5))
+        0.50 * (loaded & (phase < -10) & r.switched)
+        + 0.35 * (loaded & ~r.acquired & r.switched)
         + 0.25 * early_motion
     )
     return (
         trust
         * (
             6 * first.float()
-            + r.acquired * (28 * progress + 1.25 * goal.float())
+            + r.acquired * (28 * progress + 1.25 * goal.float() * support_weight)
             + 0.65 * useful
             + 0.50 * (r.partial_run >= 10)
             + 6 * newly_partial.float()
-            + 18 * stable.float()
+            + 18 * stable.float() * support_weight
         )
         - avoid
     )

@@ -39,7 +39,7 @@ function play_group() {
   fi
   logstage "start $group on GPU $card"
   local verify=0
-  if [[ $group == matched && ( $actor == student2 || $actor == program ) && $PROGRAM_DIM == 33 ]];then verify=1; fi
+  if [[ $group == matched && ( $actor == student2 || $actor == program ) ]];then verify=1; fi
   EXPLAIN_ACTOR=$verify CHECK_CONTROLLER=$verify CARD="$card" RECORD="$record" COLLECT_CLIPS="$collect" bash scripts/evaluate.sh "$d/$group" "$actor" > "$d/$group/$actor.log" 2>&1
   test -s "$d/$group/$actor.npz"
   test ! -s "$d/$group/${actor}_physics_errors.log"
@@ -85,10 +85,12 @@ if [[ $action == feedback ]];then
  fi
  logstage 'accepted requests ready for on-policy PPO'
 elif [[ $action == trial ]];then
+ test -s "$d/fresh/$actor.npz"
+ bash scripts/refit.sh "$actor" "$d"
  for trial in transfer oblique;do
   if ! test -s "$d/$trial/pool.npz";then
    seed=861; if [[ $trial == oblique ]];then seed=5753;fi
-   python scripts/trial.py "$d/$trial" "$d/model" "$d/factor" --actor "$actor" --variant "$trial" --seed "$seed"
+   python scripts/trial.py "$d/$trial" "$d/model" "$d/factor" --actor "$actor" --variant "$trial" --seed "$seed" --refresh "$d/refreshed"
   fi
   play_group "$trial" "${cards[0]}" film 0
   python scripts/trial_report.py "$d/$trial" --actor "$actor"

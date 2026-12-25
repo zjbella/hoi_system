@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src/hoi1"))
-from transport import elevation, first_grip, fresh, reset, reward, targets, yaw
+from transport import elevation, first_grip, fresh, reset, reward, targets, tilt, yaw
 
 
 def box():
@@ -31,6 +31,7 @@ def check():
     bottom = elevation(goal, rot, v)
     assert (bottom >= -1.0e-5).all() and ((bottom > 0.17) == (a[:, 1] < 0.45)).all()
     torch.testing.assert_close(elevation(pos, yaw(q, a[:, 2] * 6), v), torch.zeros(n))
+    torch.testing.assert_close(tilt(q, yaw(q, a[:, 2] * 6)), torch.zeros(n))
     # A 90-degree tip around x does not lift a table leg off the floor.
     turned = torch.tensor([[2**-0.5, 2**-0.5, 0.0, 0.0]])
     torch.testing.assert_close(
@@ -59,9 +60,16 @@ def check():
         feedback_goal=goal.clone(),
         feedback_quat=rot.clone(),
     )
-    for key in ("setup_age", "force_run", "partial_run"):
+    for key in ("setup_age", "force_run", "partial_run", "region_run"):
         setattr(r, key, ids.clone())
-    for key in ("partial_success", "early", "switched", "free_goal", "acquired"):
+    for key in (
+        "partial_success",
+        "early",
+        "switched",
+        "free_goal",
+        "acquired",
+        "first_ok",
+    ):
         setattr(r, key, torch.zeros(n, dtype=torch.bool))
     r.base_height = torch.zeros(n)
     r.target_height = torch.zeros(n)
@@ -83,10 +91,17 @@ def check():
     reset(r, ids)
     on = torch.ones(n, dtype=torch.bool)
     for t in range(20):
-        matched = (t >= 6) & (ids == 0)
+        matched = (t >= 5) & (ids == 0)
         bilateral = (ids < 2) | ((t == 3) & (ids == 2))
         first_grip(r, bilateral, matched, ids * 0)
     assert not r.switched[0] and r.switched[1] and not r.switched[2:].any()
+    reset(r, ids)
+    for t in range(25):
+        # Valid first patch up to 5 ticks later. A 6-tick switch is recorded
+        # regardless of the fact it is corrected by the scheduled cue.
+        first_grip(r, on, (t >= 5) & ((ids == 0) | (t >= 6)), ids * 0 - 32 + t)
+    assert not r.early[0] and not r.switched[0] and r.first_ok[0]
+    assert r.switched[1] and r.early[1] and not r.first_ok[1]
     reset(r, ids)
     assert not r.switched.any() and (r.setup_age == -1).all()
     # A graded, sustained near-lift earns credit. A ballistic or released object cannot.
@@ -110,6 +125,7 @@ def check():
             ids.float() * 0,
             ids.float() * 0,
             ~on,
+            on,
         )
         if t == 5:
             c.obj_pos_w[2] = pos[2]
@@ -118,6 +134,34 @@ def check():
         and r.partial_success[0]
         and not r.partial_success[1:3].any()
     )
+    check = reward(
+        r,
+        touch,
+        on[:, None].expand(-1, 2),
+        ~on,
+        on,
+        ids * 0,
+        ids.float() * 0,
+        ids.float() * 0,
+        on,
+        on,
+    )
+    assert check[0] > check[1] + 12
+    # When placing the table on the floor, contact after release is optional.
+    r.target_height.fill_(0.0)
+    floor = reward(
+        r,
+        touch,
+        on[:, None].expand(-1, 2),
+        ~on,
+        on,
+        ids * 0,
+        ids.float() * 0,
+        ids.float() * 0,
+        on,
+        on,
+    )
+    assert floor[1] > check[1] + 12
     print(
         "Pass: independent target sampling, physical replay, coherent yaw, delayed switching, load and height."
     )

@@ -374,11 +374,11 @@ class HoiCommands(CommandV2):
         dim = self.command.shape[-1]
         return SymmetryTransform(torch.arange(dim), torch.ones(dim))
 
-    def _motion_frame0_state(
+    def _motion_start_state(
         self, env_ids: torch.Tensor, clip_ids: torch.Tensor
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
         frame_idx = self.motion.frame_indices(
-            clip_ids, torch.zeros_like(clip_ids)
+            clip_ids, -self.time_step_offset[env_ids]
         )
         anchor_pos = (
             self.motion._body_pos_w[frame_idx, self.motion_anchor_index]
@@ -429,6 +429,11 @@ class HoiCommands(CommandV2):
             self.goal_target.object_pos_w[env_ids,:2]+=perturb
 
         horizon = torch.ceil((self.local_ids[env_ids] + 1).float() * self.horizon_multiplier).long()
+        from ..restarts import rsi_start
+        restart = rsi_start(self, request, env_ids)
+        if restart is not None:
+            self.time_step_offset[env_ids] = -restart
+            horizon = (horizon - restart).clamp_min(1)
         if transport:
             horizon=torch.full_like(horizon,430)
         if hasattr(request, "pool_host") and not request.tracking_only:
@@ -444,7 +449,7 @@ class HoiCommands(CommandV2):
             obj_quat,
             obj_lin_vel,
             obj_ang_vel,
-        ) = self._motion_frame0_state(env_ids, self.clip_ids[env_ids])
+        ) = self._motion_start_state(env_ids, self.clip_ids[env_ids])
 
         if (getattr(request,"variant","").startswith(("E2","E4","smokeBody"))
                 and not request.paired):
@@ -472,6 +477,13 @@ class HoiCommands(CommandV2):
         root_lin_vel = torch.zeros(n, 3, device=self.device)
         root_ang_vel = torch.zeros(n, 3, device=self.device)
 
+        if restart is not None:
+            frame = self.motion.frame_indices(self.clip_ids[env_ids], restart)
+            initialized = (restart>0)[:,None]
+            root_lin_vel = torch.where(initialized,self.motion._body_lin_vel_w[frame,self.motion_anchor_index],root_lin_vel)
+            root_ang_vel = torch.where(initialized,self.motion._body_ang_vel_w[frame,self.motion_anchor_index],root_ang_vel)
+            self.goal_target.object_initial_pos_w[env_ids] = obj_pos
+            self.goal_target.object_initial_quat_w[env_ids] = obj_quat
         if transport and request.effects_curriculum:
             from ..transport import targets
             obj_pos, obj_quat = targets(request, self, env_ids, anchor_pos, obj_pos, obj_quat, u)
