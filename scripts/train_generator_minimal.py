@@ -1,11 +1,11 @@
 """Run the unchanged framework trainer against this isolated e85 worktree."""
-from pathlib import Path
+
 import runpy
 import sys
+from pathlib import Path
 
 import active_adaptation as aa
 from active_adaptation.project_loading import manifest, plugin, runtime
-
 
 root = Path(__file__).resolve().parents[1]
 projects = manifest.load_projects()
@@ -23,10 +23,13 @@ runtime.load_projects = lambda: projects
 sys.path.insert(0, str(root / "src"))
 sys.path.insert(0, str(aa.SCRIPT_PATH))
 import os
+
+if os.environ.get("LOOP_EVAL") or os.environ.get("TEACHER_SAMPLER"):
+    sys.path.insert(0, str(root / "scripts"))
 if os.environ.get("LOOP_EVAL"):
-    runpy.run_path(str(root/"scripts/loop_eval.py"),run_name="__main__")
+    runpy.run_path(str(root / "scripts/loop_eval.py"), run_name="__main__")
     raise SystemExit(0)
 if os.environ.get("TEACHER_SAMPLER"):
-    runpy.run_path(str(root/"scripts/teacher_native_eval.py"),run_name="__main__")
+    runpy.run_path(str(root / "scripts/teacher_native_eval.py"), run_name="__main__")
     raise SystemExit(0)
 runpy.run_path(str(aa.SCRIPT_PATH / "train_ppo.py"), run_name="__main__")

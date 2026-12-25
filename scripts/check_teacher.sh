@@ -5,7 +5,7 @@ export TASK_NAME=G1HoiObjTrackV2
 export TEACHER_SAMPLER=$(realpath -m "${2:?output directory}")
 export RUN_DIR=$TEACHER_SAMPLER/hydra
 ck=$(realpath -e "${1:?teacher checkpoint}")
-bash scripts/train_minimal_stage.sh teacher checkpoint_path="$ck" task.num_envs=210 algo.use_ddp=false \
+bash scripts/train_minimal_stage.sh teacher "+task.observation.mode.hand_request.command_dim=${PROGRAM_DIM:-195}" checkpoint_path="$ck" task.num_envs=210 algo.use_ddp=false \
     algo.tracking_prior=true algo.gru_reads_mode=true 'algo.condition_keys=[longterm,mode]' \
     '~task.observation.extero.object_goal_progress' '~task.observation.extero.target_pos_b' \
     '~task.observation.extero.target_rot_b' eval=false wandb.mode=offline

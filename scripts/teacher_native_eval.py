@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 
 import active_adaptation as aa
+import effects
 import hydra
 import numpy as np
 import torch
@@ -79,6 +80,18 @@ def main(cfg: TrainConfig):
             "motion_err_sum": start[:, 0].clone().zero_(),
         }
         original = req.score
+        origin = env.base_env.episode_origin
+        record = None
+        if os.getenv("RECORD"):
+            ids = torch.arange(len(host), device=host.device)
+            if os.getenv("RECORD") == "test":
+                ids = ids[
+                    torch.as_tensor(
+                        np.load("outputs/reference_pairs.npz")["held"],
+                        device=host.device,
+                    )
+                ]
+            record = effects.Trace(out / "native.trace.npz", c, origin, ids)
         finger_ids = [c.motion_body_names.index(a) for a in req.names]
         assert (host == req.pool_host).all()
 
@@ -99,6 +112,8 @@ def main(cfg: TrainConfig):
             f = torch.stack(
                 [s.data.force_matrix_w[:, 0, 0].norm(dim=-1) for s in req.sensors], 1
             ).reshape(-1, 2, 6)
+            if record is not None:
+                record.append(c, origin, f.flatten(1))
             present = ((f > 1) & expected).any(-1)
             match = (present | ~active).all(-1) & ~done
             flags["matched_hands"] |= match
@@ -145,6 +160,10 @@ def main(cfg: TrainConfig):
             if done.all():
                 break
         assert done.all() and torch.equal(timeout, limit == length)
+        if record is not None:
+            record.save(
+                length, host=host.cpu().numpy(), clock=req.event[host].cpu().numpy()
+            )
         assert torch.equal(success, length >= 0.9 * limit)
         metrics = {"success": success, "timeout": timeout, **flags}
         report = {}

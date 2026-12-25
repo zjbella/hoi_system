@@ -18,10 +18,10 @@ for stage in teacher student1 student2 student3; do
   if [[ -s "$RUN_DIR/final.pt" ]];then prev=$RUN_DIR/final.pt; continue;fi
   export TASK_NAME=G1HoiObjTrackV2 CROSS_MODE_PROBABILITY=0
   cmd=(bash scripts/train_minimal_stage.sh "$stage")
-  args=(algo.tracking_prior=true algo.gru_reads_mode=true 'algo.condition_keys=[longterm,mode]'
+  args=("+task.observation.mode.hand_request.command_dim=${PROGRAM_DIM:-195}" algo.tracking_prior=true algo.gru_reads_mode=true 'algo.condition_keys=[longterm,mode]'
      '~task.observation.extero.object_goal_progress' '~task.observation.extero.target_pos_b'
      '~task.observation.extero.target_rot_b' task.num_envs="$N" eval=false wandb.mode=offline
-     checkpoint_interval=200 upload_interval=1000 ++task.sim.physx.gpu_max_rigid_patch_count=524288)
+     checkpoint_interval=50 upload_interval=200 ++task.sim.physx.gpu_max_rigid_patch_count=524288)
   if [[ $ranks == 1 ]];then args+=(algo.use_ddp=false);fi
   if [[ -n $prev ]];then cmd+=("$prev");fi
   case $stage in
@@ -33,7 +33,20 @@ for stage in teacher student1 student2 student3; do
       args+=(task=G1HoiObjTransport algo.goal_only_ppo=true '~task.termination.goal_success');;
   esac
   if [[ $stage == student3 && ! -s outputs/body.pt ]];then python scripts/fit_body_score.py;fi
+  case $stage in
+    teacher) frames=${TEACHER_FRAMES:-$frames};;
+    student1) frames=${S1_FRAMES:-$frames};;
+    student2) frames=${S2_FRAMES:-$frames};;
+    student3) frames=${S3_FRAMES:-$frames};;
+  esac
   frames=${FRAMES:-$frames}
+  if [[ $stage != student3 ]];then
+    args+=('~task.reward.object.generated_state_tracking' '~task.reward.object.contact_reward'
+           '~task.reward.object.motion_hand_obj_relative_pos_error_exp' '~task.reward.object.goal_success_bonus')
+  else
+    args+=('~task.reward.goal.goal_success_bonus' '~task.reward.goal.goal_root_position_error_exp'
+           '~task.reward.goal.goal_root_orientation_error_exp' '~task.reward.regularization.smp_guidance_reward')
+  fi
   export FIDELITY_STEPS=$((frames/(N*ranks)))
   echo "$(date -Is) $stage global frames=$frames per rank=$N"
   "${cmd[@]}" "${args[@]}" total_frames="$frames" exp_name="program_${stage}" >"$RUN_DIR/run.log" 2>&1

@@ -2,14 +2,16 @@
 
 import os
 from pathlib import Path
-import numpy as np
-import hydra
-import torch
+
 import active_adaptation as aa
-from train_ppo import CONFIG_PATH, TrainConfig
+import effects
+import hydra
+import numpy as np
+import torch
+from active_adaptation.utils.math import quat_rotate_inverse
 from omegaconf import OmegaConf
 from torchrl.envs.utils import ExplorationType, set_exploration_type
-from active_adaptation.utils.math import quat_rotate_inverse
+from train_ppo import CONFIG_PATH, TrainConfig
 
 
 @hydra.main(config_path=str(CONFIG_PATH), config_name="train", version_base=None)
@@ -51,6 +53,7 @@ def evaluate(cfg: TrainConfig):
                 Path(str(pool["policy"])).resolve()
                 == Path(cfg.checkpoint_path).resolve()
             )
+        if "reset_joint_pos" in pool:
             np.testing.assert_allclose(
                 (c.obj_pos_w - origin).cpu().numpy(),
                 pool["reset_object_pos_w"],
@@ -66,6 +69,20 @@ def evaluate(cfg: TrainConfig):
                 pool["reset_joint_pos"],
                 atol=1e-4,
             )
+            for actual, key in [
+                (c.obj_quat_w, "object_quat_w"),
+                (c.robot_anchor_quat_w, "root_quat_w"),
+            ]:
+                similarity = np.abs(
+                    (actual.cpu().numpy() * pool["reset_" + key]).sum(-1)
+                )
+                np.testing.assert_allclose(similarity, 1.0, atol=2e-5)
+        np.testing.assert_allclose(
+            np.abs((c.goal_target.object_quat_w.cpu().numpy() * pool["quat"]).sum(-1)),
+            1.0,
+            atol=2e-5,
+        )
+        mass = effects.set_payload(c, pool, r.device)
         k = int(pool["lane"].max()) + 1
         reset = torch.cat(
             [
@@ -92,7 +109,7 @@ def evaluate(cfg: TrainConfig):
         # A future-reference intervention must leave Student3 actions identical.
         changed = td.clone()
         for name in ("future", "goal", "supervision"):
-            if name in changed.keys():
+            if name in changed:
                 changed[name] = torch.zeros_like(changed[name]) + 5.0
         torch.testing.assert_close(
             actor(td.clone())["action"], actor(changed)["action"], rtol=0, atol=1e-6
@@ -105,7 +122,27 @@ def evaluate(cfg: TrainConfig):
         target = c.goal_target.object_quat_w.clone()
         dist = (goal - start).norm(dim=-1)
         vec = (goal - start) / dist[:, None].clamp_min(0.001)
+        start_pose = torch.cat([start, c.obj_quat_w.clone()], 1)
+        goal_pose = torch.cat([goal, target], 1)
+        poses = []
         frames = []
+        recorder = None
+        if os.getenv("RECORD"):
+            which = os.environ["RECORD"]
+            rows = np.arange(len(done))
+            if which == "test":
+                rows = rows[pool["split"] == 2]
+            elif which == "film":
+                rows = rows[pool["film"].astype(bool)]
+            elif which != "all":
+                raise ValueError("RECORD must be test, film or all")
+            assert len(rows) > 0
+            recorder = effects.Trace(
+                Path(os.environ["LOOP_RESULT"]).with_suffix(".trace.npz"),
+                c,
+                origin,
+                torch.as_tensor(rows, device=done.device),
+            )
         original = r.score
         # Diagnostic only for older actors. V2 requires matching the requested approach direction.
         intended = torch.as_tensor(pool["detail"], device=done.device).reshape(
@@ -118,9 +155,15 @@ def evaluate(cfg: TrainConfig):
         def recorded_score():
             result = original()
             patch = torch.stack([s.data.contact_pos_w[:, 0, 0] for s in r.sensors], 1)
-            force = torch.stack(
-                [s.data.force_matrix_w[:, 0, 0].norm(dim=-1) for s in r.sensors], 1
+            normals = torch.stack(
+                [s.data.force_matrix_w[:, 0, 0] for s in r.sensors], 1
             )
+            force = normals.norm(dim=-1)
+            poses.append(
+                torch.cat([c.obj_pos_w - origin, c.obj_quat_w, -normals.sum(1)], 1)
+            )
+            if recorder is not None:
+                recorder.append(c, origin, force)
             patch = quat_rotate_inverse(
                 c.obj_quat_w[:, None].expand(-1, 12, -1), patch - c.obj_pos_w[:, None]
             )
@@ -203,34 +246,71 @@ def evaluate(cfg: TrainConfig):
 
         useful = (after & both.bool() & (proj >= 0.10)).any(0)
         progress = ((dist - d) / dist.clamp_min(0.2)).masked_fill(~live, -10).amax(0)
-        result = dict(
-            old_hit=(old.bool() & live).any(0),
-            contact=event.any(0),
-            aligned=aligned_event.any(0),
-            aligned_joint=strict_joint.any(0),
-            aligned_stable=strict_hold,
-            aligned_end=last(streak(strict_joint, 25)) & ~fall,
-            angle_at_closest=a.gather(
+        result = {
+            "old_hit": (old.bool() & live).any(0),
+            "contact": event.any(0),
+            "aligned": aligned_event.any(0),
+            "aligned_joint": strict_joint.any(0),
+            "aligned_stable": strict_hold,
+            "aligned_end": last(streak(strict_joint, 25)) & ~fall,
+            "angle_at_closest": a.gather(
                 0, d.masked_fill(~live, 1e4).argmin(0)[None]
             ).squeeze(0),
-            goal=reached.any(0),
-            joint=joint.any(0),
-            stable=stable.any(0) & ~fall,
-            end_stable=last(stable) & ~fall,
-            useful=useful,
-            fall=fall,
-            min_m=d.masked_fill(~live, 1e4).amin(0),
-            end_m=last(d),
-            end_rad=last(a),
-            lift=dz.masked_fill(~live, -10).amax(0),
-            progress=progress,
-            length=idx + 1,
-            both_ticks=(after & both.bool()).sum(0),
-            peak_force=force.masked_fill(~live, 0).amax(0),
-            initial_m=dist,
-            contact_ticks=(correct.bool() & window).sum(0),
+            "goal": reached.any(0),
+            "joint": joint.any(0),
+            "stable": stable.any(0) & ~fall,
+            "end_stable": last(stable) & ~fall,
+            "useful": useful,
+            "fall": fall,
+            "min_m": d.masked_fill(~live, 1e4).amin(0),
+            "end_m": last(d),
+            "end_rad": last(a),
+            "lift": dz.masked_fill(~live, -10).amax(0),
+            "progress": progress,
+            "length": idx + 1,
+            "both_ticks": (after & both.bool()).sum(0),
+            "peak_force": force.masked_fill(~live, 0).amax(0),
+            "initial_m": dist,
+            "contact_ticks": (correct.bool() & window).sum(0),
+        }
+        # Internal goals use simulator world coordinates; effects are environment-local.
+        start_pose[:, :3] -= origin
+        goal_pose[:, :3] -= origin
+        result.update(
+            effects.physical_metrics(
+                start_pose,
+                goal_pose,
+                torch.stack(poses),
+                live,
+                event,
+                aligned_event,
+                both,
+                fall,
+                t,
+                mass,
+                torch.as_tensor(effects.mesh_corners(), device=done.device),
+            )
         )
         data = {name: v.cpu().numpy() for name, v in result.items()}
+        assert all(np.isfinite(v).all() for v in data.values())
+        if recorder is not None:
+            recorder.save(
+                idx + 1,
+                **{
+                    k: pool[k]
+                    for k in (
+                        "lane",
+                        "host",
+                        "case",
+                        "clock",
+                        "mode_id",
+                        "goal_id",
+                        "mass_ratio",
+                        "proposal",
+                    )
+                    if k in pool
+                },
+            )
         out = Path(os.environ["LOOP_RESULT"])
         np.savez(
             out.with_suffix(".tmp.npz"),

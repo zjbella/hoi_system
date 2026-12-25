@@ -1,0 +1,237 @@
+"""Contact-conditioned physical outcomes. All times are in 50 Hz policy frames.
+
+Object anchor displacement is different from whole-table clearance. Measure the
+lowest mesh vertex including the legs. A brief launch is not a sustained lift.
+No reference is read. These measures never enter the actor observation.
+"""
+
+from pathlib import Path
+
+import numpy as np
+import torch
+
+
+def multiply(a, b):
+    x, y = a[..., 1:], b[..., 1:]
+    return torch.cat(
+        (
+            a[..., :1] * b[..., :1] - (x * y).sum(-1, keepdim=True),
+            a[..., :1] * y + b[..., :1] * x + torch.linalg.cross(x, y),
+        ),
+        -1,
+    )
+
+
+def inverse(q):
+    return torch.cat((q[..., :1], -q[..., 1:]), -1)
+
+
+def rotate(q, x):
+    v = 2 * torch.linalg.cross(q[..., 1:], x)
+    return x + q[..., :1] * v + torch.linalg.cross(q[..., 1:], v)
+
+
+def logmap(q):
+    q = torch.where(q[..., :1] < 0, -q, q)
+    n = q[..., 1:].norm(dim=-1, keepdim=True)
+    return q[..., 1:] * (2 * torch.atan2(n, q[..., :1])) / n.clamp_min(1e-7)
+
+
+def mesh_corners(path="data/objects/smalltable/smalltable.obj"):
+    return np.asarray(
+        [
+            [float(v) for v in line.split()[1:4]]
+            for line in Path(path).read_text().splitlines()
+            if line.startswith("v ")
+        ],
+        dtype=np.float32,
+    )
+
+
+def clearance(pose, corners):
+    v = pose[..., 3:]
+    z = rotate(inverse(v), v.new_tensor([0.0, 0.0, 1.0]).expand_as(v[..., 1:]))
+    return (z @ corners.T).amin(-1) + pose[..., 2]
+
+
+def set_payload(c, pool, device):
+    """Only in physical experiments. Scale rigid-body mass AND inertia coherently."""
+    view = c.object.root_physx_view
+    m, inertia = view.get_masses().clone(), view.get_inertias().clone()
+    nominal = m.clone()
+    if "mass_ratio" in pool:
+        scale = torch.as_tensor(pool["mass_ratio"], device=m.device, dtype=m.dtype)
+        assert scale.shape == (len(m),) and ((scale >= 0.5) & (scale <= 2.0)).all()
+        m *= scale.reshape(len(m), *([1] * (m.ndim - 1)))
+        inertia *= scale.reshape(len(m), *([1] * (inertia.ndim - 1)))
+        indices = torch.arange(len(m))
+        view.set_masses(m, indices)
+        view.set_inertias(inertia, indices)
+        torch.testing.assert_close(view.get_masses(), m)
+        torch.testing.assert_close(view.get_inertias(), inertia)
+    print(
+        "Measured table mass (kg), nominal/min/max",
+        float(nominal.mean()),
+        float(m.min()),
+        float(m.max()),
+        flush=True,
+    )
+    return m.to(device).flatten()
+
+
+def streak(m, n):
+    """True at the END of each run of at least n consecutive true ticks."""
+    c = torch.nn.functional.pad(m.int().cumsum(0), (0, 0, 1, 0))
+    if m.size(0) < n:
+        return torch.zeros_like(m, dtype=torch.bool)
+    return torch.nn.functional.pad(c[n:] - c[:-n] >= n, (0, 0, n - 1, 0))
+
+
+def physical_metrics(
+    start, goal, state, live, event, aligned, both, fall, phase, mass, vertices
+):
+    """state[t,episode,:] = pose(7), normal force on table from 12 finger sensors(3).
+
+    The force is a filtered normal-force signal, not the full support wrench.
+    For payload success use physical mass, pose, clearance and simultaneous loaded
+    fingers, never estimate load capacity from peak force.
+    """
+    pose, normal = state.split([7, 3], -1)
+    sample = torch.arange(live.size(0), device=live.device)[:, None]
+    contact = event.int().cummax(0).values.bool() & live
+    hard = aligned.int().cummax(0).values.bool() & live
+    corner0 = clearance(start, vertices)
+    bottom = clearance(pose, vertices) - corner0
+    dst_bottom = clearance(goal, vertices) - corner0
+    movement = pose[..., :3] - start[:, :3]
+    G = goal[:, :3] - start[:, :3]
+    distance = (pose[..., :3] - goal[:, :3]).norm(dim=-1)
+    err = 2 * (pose[..., 3:] * goal[:, 3:]).sum(-1).abs().clamp(0, 1).acos()
+    progress = 1 - distance / G.norm(dim=-1).clamp_min(0.05)
+    h = G[:, :2].norm(dim=-1)
+    proj = (movement[..., :2] * G[:, :2]).sum(-1) / h.clamp_min(0.001)
+    perp = ((movement[..., :2].square().sum(-1) - proj.square()).clamp_min(0)).sqrt()
+    lifted = dst_bottom >= 0.12
+    # Separate scoring for high goals vs a horizontal transport. Do not require
+    # the same contact point to stay fixed while fingers roll over the rim.
+    on = both.bool() & live
+    raise_ok = on & (bottom >= 0.70 * dst_bottom) & (err < 0.70)
+    shift_ok = on & (proj >= 0.70 * h) & (perp <= 0.18) & (err < 0.70) & (h >= 0.15)
+    adequate = torch.where(lifted, raise_ok, shift_ok)
+    hold = streak((distance <= 0.15) & (err <= 0.4) & contact, 25)
+
+    # Maximum of 200ms minimum clearance with measured load on both hands.
+    def sustained(mask):
+        if len(bottom) < 10:
+            return torch.zeros_like(h)
+        z = bottom.masked_fill(~mask, -1e3)
+        return z.unfold(0, 10, 1).amin(-1).amax(0).clamp_min(0)
+
+    def peak(v, mask=live):
+        return v.masked_fill(~mask, -1e4).amax(0).clamp_min(0)
+
+    initial_angle = 2 * (start[:, 3:] * goal[:, 3:]).sum(-1).abs().clamp(0, 1).acos()
+    out = {
+        "mass_kg": mass,
+        "initial_angle": initial_angle,
+        "clearance_goal": dst_bottom,
+        "lift_task": lifted,
+        "clearance_peak": peak(bottom),
+        "held_lift": sustained(on),
+        "requested_held_lift": sustained(contact & on),
+        "physical_lift": streak(on & (bottom >= 0.10), 10).any(0) & ~fall,
+        "carry": streak(on & (bottom >= 0.10) & contact, 10).any(0) & ~fall,
+        "partial_motion": streak(adequate, 10).any(0) & ~fall,
+        "partial": streak(adequate & contact, 10).any(0) & ~fall,
+        "faithful_partial": streak(adequate & hard, 10).any(0) & ~fall,
+        "stable_loaded": (hold & streak(on, 10)).any(0) & ~fall,
+        "projected_motion": peak(proj, contact & on),
+        "slide": streak(contact & shift_ok & (bottom < 0.05), 10).any(0) & ~fall,
+        "early_both": (on & (phase < -10)).any(0),
+        "high_air_ticks": (live & (bottom >= 0.10) & ~both.bool()).sum(0),
+        "loaded_seconds": (on & contact).sum(0) / 50.0,
+        "loaded_progress": peak(progress, contact & on),
+        "loaded_rotation_gain": peak(initial_angle - err, contact & on),
+        "contact_time": torch.where(event.any(0), event.float().argmax(0) + 1, -1),
+    }
+    # Supervise effects relative to the end of the first confirmed contact.
+    # A 3-frame event ends ~40 ms after its first touch. No-contact and
+    # censored outcomes have separate validity masks and zero regression weight.
+    origin = event.float().argmax(0)
+    col = torch.arange(len(mass), device=live.device)
+
+    def at(t, a):
+        return a[t.clamp(0, len(a) - 1), col]
+
+    prev = at(origin, pose)
+    contact_q = inverse(prev[:, 3:])
+    count = live.sum(0)
+    for ticks in (15, 30, 50):
+        idx = origin + ticks
+        valid = event.any(0) & (idx < count)
+        y = at(idx, pose)
+        rel = rotate(contact_q, y[:, :3] - prev[:, :3])
+        dr = logmap(multiply(contact_q, y[:, 3:]))
+        mask = (sample > origin) & (sample <= idx) & live
+        loaded = (on & mask).sum(0) / ticks
+        impulse = (normal * mask[..., None]).sum(0) / 50
+        lift = at(idx, bottom)
+        # Keep the raw normal impulse to diagnose additional support or friction.
+        vector = torch.cat(
+            [rel, dr, lift[:, None], loaded[:, None], rotate(contact_q, impulse)], -1
+        )
+        out[f"effect_{ticks}"] = torch.where(valid[:, None], vector, 0)
+        out[f"valid_{ticks}"] = valid
+    return out
+
+
+def snapshot(c, origin):
+    return torch.cat(
+        [
+            c.robot_anchor_pos_w - origin,
+            c.robot_anchor_quat_w,
+            c.robot_joint_pos[:, c.motion_joint_ids],
+            c.obj_pos_w - origin,
+            c.obj_quat_w,
+        ],
+        1,
+    )
+
+
+class Trace:
+    """Compact, unedited recordings of the predeclared subset (all test tasks by default)."""
+
+    def __init__(self, path, c, origin, ids):
+        self.ids = ids
+        self.path = Path(path)
+        self.frames = [snapshot(c, origin)[ids]]
+        self.names = (
+            list(c.motion_joint_names)
+            if hasattr(c, "motion_joint_names")
+            else [c.robot.joint_names[int(j)] for j in c.motion_joint_ids]
+        )
+        self.goal = torch.cat(
+            (c.goal_target.object_pos_w - origin, c.goal_target.object_quat_w), 1
+        )[ids]
+        self.force = []
+
+    def append(self, c, origin, force):
+        self.frames.append(snapshot(c, origin)[self.ids])
+        self.force.append(force[self.ids].clone())
+
+    def save(self, length, **extras):
+        def cpu(x):
+            return x.detach().cpu().numpy()
+
+        rows = cpu(self.ids)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        np.savez_compressed(
+            self.path,
+            state=cpu(torch.stack(self.frames)),
+            force=cpu(torch.stack(self.force)).astype("f2"),
+            length=cpu(length)[rows],
+            goal=cpu(self.goal),
+            names=np.asarray(self.names),
+            rows=rows,
+            **{k: np.asarray(v)[rows] for k, v in extras.items()},
+        )

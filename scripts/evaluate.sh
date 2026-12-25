@@ -11,7 +11,7 @@ surface) ckpt=../hoi_bank/outputs/fidelity/Surface15/final.pt
 args+=(+task.observation.mode.hand_request.wrist_only=true +task.observation.mode.hand_request.surface_mode=reward);;
 program)
  ckpt=${POLICY:?set POLICY to a Student3 Transport checkpoint}
- args=(task=G1HoiObjTransport algo.tracking_prior=true algo.gru_reads_mode=true 'algo.condition_keys=[longterm,mode]'
+ args=("+task.observation.mode.hand_request.command_dim=${PROGRAM_DIM:-195}" task=G1HoiObjTransport algo.tracking_prior=true algo.gru_reads_mode=true 'algo.condition_keys=[longterm,mode]'
        algo.goal_only_ppo=true '~task.observation.extero.object_goal_progress' '~task.observation.extero.target_pos_b'
        '~task.observation.extero.target_rot_b' '~task.termination.goal_success');;
 *) echo "Unknown actor"; exit 1;;

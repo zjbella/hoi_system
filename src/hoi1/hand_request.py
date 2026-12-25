@@ -33,6 +33,7 @@ class hand_request(ObservationV2):
         cross_probability: float = 0.0,
         paired: bool = False,
         program: bool = False,
+        command_dim: int = 195,
         transport: bool = False,
         sampling: str = "fixed",
         flip_probability: float = 0.0,
@@ -78,6 +79,9 @@ class hand_request(ObservationV2):
             raise ValueError(
                 "Wrist-only guidance requires the plain or surface arm condition"
             )
+        if program and command_dim not in (15, 33, 195):
+            raise ValueError("Use the 15, 33 or 195 dimensional hand command")
+        self.command_dim = command_dim
         self.program = program
         self.transport = transport
         if program and not (
@@ -470,6 +474,10 @@ class hand_request(ObservationV2):
                     from .program import install_feedback
 
                     install_feedback(self, os.environ["TRAIN_REPLAY"])
+        if self.program and self.command_dim == 33:
+            from .compact import compact
+
+            self.sparse_hand = compact(self.program_detail)
         if self.rich:
             self.strict = torch.zeros_like(self.hit[:, 0])
             self.finished = self.strict.clone()
@@ -585,7 +593,10 @@ class hand_request(ObservationV2):
         requested = self.active[k]
         if hasattr(self, "disabled"):
             requested = requested & ~self.disabled
-        x = torch.cat([requested[:, :, None].float(), self.center[k]], -1)
+        center = self.center[k]
+        if self.program:
+            center = center * requested[..., None]
+        x = torch.cat([requested[:, :, None].float(), center], -1)
         obs = torch.cat(
             [x.flatten(1), (-self.phase()[:, None] / 50.0).clamp(-1.0, 2.0)], -1
         )
@@ -602,7 +613,11 @@ class hand_request(ObservationV2):
             # Label-only probes must preserve all continuous inputs.
             hint = self.facing[k] * self.active[k, :, None, None]
             obs = torch.cat((obs, hint.flatten(1)), 1)
-        if self.program:
+        if self.program and self.command_dim == 33:
+            obs = torch.cat(
+                (obs, (self.sparse_hand[k] * requested[..., None]).flatten(1)), 1
+            )
+        if self.program and self.command_dim == 195:
             from .program import command
 
             obs = torch.cat((obs, command(self.program_detail[k], requested)), 1)
@@ -647,7 +662,10 @@ class hand_request(ObservationV2):
                 range(start, start + 6)
             )
             signs += [1.0, -1.0, 1.0] * 4
-        if self.program:
+        if self.program and self.command_dim == 33:
+            indices += list(range(24, 33)) + list(range(15, 24))
+            signs += [1.0, -1.0, 1.0] * 6
+        if self.program and self.command_dim == 195:
             start = len(indices)
             indices += list(range(start + 90, start + 180)) + list(
                 range(start, start + 90)
