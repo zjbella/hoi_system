@@ -41,8 +41,11 @@ def main(cfg: TrainConfig):
         checkpoint_path=cfg.checkpoint_path,
         discard_unused_obs=cfg.discard_unused_obs,
     )
-    assert policy.cfg.stage == "teacher" and cfg.task.name in (
+    assert (
+        policy.cfg.name == "ppo_symaug" or getattr(policy.cfg, "stage", "") == "teacher"
+    ) and cfg.task.name in (
         "G1HoiObjTrackV2",
+        "G1HoiObjTrackNative",
         "G1HoiObjTrackOpposition",
         "G1HoiObjGrip",
     )
@@ -132,8 +135,38 @@ def main(cfg: TrainConfig):
         finger_ids = [c.motion_body_names.index(a) for a in req.names]
         assert (host == req.pool_host).all()
 
+        # Capture inside the reward, before Isaac auto-resets terminal rows.
+        runtime = []
+        initial = {
+            "valid": c._valid_clip_ids.clone(),
+            "host": host,
+            "clip": c.clip_ids.clone(),
+            "goal": c.local_ids.clone(),
+            "root_v": c.robot_anchor_lin_vel_w.clone(),
+            "root_w": c.robot_anchor_ang_vel_w.clone(),
+            "obj_v": c.obj_lin_vel_w.clone(),
+            "obj_w": c.obj_ang_vel_w.clone(),
+            "joint_v": c.robot_joint_vel[:, c.motion_joint_ids].clone(),
+            "tips": c.robot_body_pos_w[
+                :, [c.robot.body_names.index(k) for k in req.names]
+            ].clone()
+            - origin[:, None],
+            "label0": c.ref_contact_label[:, finger_ids].clone(),
+            "body_order": finger_ids,
+        }
+
         def measure():
             r = original()
+            runtime.append(
+                torch.cat(
+                    (
+                        c.time_steps[:, None],
+                        c.clip_ids[:, None],
+                        (c.ref_contact_label[:, finger_ids] > 0).long(),
+                    ),
+                    dim=1,
+                ).int()
+            )
             shift = c.obj_pos_w - start
             xy = shift[:, :2].norm(dim=-1)
             pos = (c.obj_pos_w - dest).norm(dim=-1) <= 0.15
@@ -209,6 +242,14 @@ def main(cfg: TrainConfig):
             if done.all():
                 break
         assert done.all() and torch.equal(timeout, limit == length)
+        initial["reward"] = torch.stack(runtime)
+        np.savez_compressed(
+            out / "alignment_runtime.npz",
+            **{
+                k: v.cpu().numpy() if torch.is_tensor(v) else v
+                for k, v in initial.items()
+            },
+        )
         if record is not None:
             record.save(
                 length,

@@ -62,7 +62,9 @@ def native(folder):
     a = np.load("outputs/reference_pairs.npz")
     active = a["active"][host]
     dual = active.all(-1)
-    paired, full, expected, initial = demonstration(host, e["limit"])
+    frame_file = folder / "alignment_runtime.npz"
+    counts = np.load(frame_file)["goal"] + 1 if frame_file.exists() else e["limit"]
+    paired, full, expected, initial = demonstration(host, counts)
     assert np.allclose(z["state"][0, :, 60:63], initial, atol=1e-4)
     assert np.allclose(z["goal"][:, :3], expected[:, :3], atol=1e-4)
     assert (((z["goal"][:, 3:] * expected[:, 3:]).sum(-1)) ** 2 > 0.9999).all()

@@ -35,11 +35,13 @@ class HoiCommands(CommandV2):
         physics: str = "legacy",
         symmetry_augmentation: bool = False,
         object_up_axis: str = "y_up",
+        reference_reset: bool = False,
         horizon_multiplier: float = 1.0,
         # 1.0 for teacher,stu1,stu2 and stu3 ; 
         # time_remaining obs use the max length ,so it should keep the same
     ) -> None:
         super().__init__()
+        self.reference_reset = reference_reset
         self.physics = physics
         self.motion_path = motion_path
         self.anchor_body_name = anchor_body_name
@@ -438,6 +440,10 @@ class HoiCommands(CommandV2):
             horizon=torch.full_like(horizon,430)
         if hasattr(request, "pool_host") and not request.tracking_only:
             horizon = torch.full_like(horizon,430) if hasattr(request,"clock") else horizon + 50
+        if self.reference_reset:
+            # Reset is state 0, not a transition. Reward 1 reads frame 1.
+            # All lanes terminate at the requested frame, without 50/430-step padding.
+            horizon=(self.local_ids[env_ids]+self.time_step_offset[env_ids]).clamp_min(1)
         self.env.max_episode_length[env_ids] = horizon.unsqueeze(-1)
 
         (
@@ -477,6 +483,10 @@ class HoiCommands(CommandV2):
         root_lin_vel = torch.zeros(n, 3, device=self.device)
         root_ang_vel = torch.zeros(n, 3, device=self.device)
 
+        if self.reference_reset:
+            f0=self.motion.frame_indices(self.clip_ids[env_ids], -self.time_step_offset[env_ids])
+            root_lin_vel=self.motion._body_lin_vel_w[f0,self.motion_anchor_index]
+            root_ang_vel=self.motion._body_ang_vel_w[f0,self.motion_anchor_index]
         if restart is not None:
             frame = self.motion.frame_indices(self.clip_ids[env_ids], restart)
             initialized = (restart>0)[:,None]

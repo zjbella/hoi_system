@@ -29,6 +29,7 @@ class hand_request(ObservationV2):
         bank_path: str,
         pair_path: str,
         strategy: str = "aligned",
+        native_only: bool = False,
         tracking_only: bool = False,
         cross_probability: float = 0.0,
         paired: bool = False,
@@ -112,14 +113,32 @@ class hand_request(ObservationV2):
         self.sampling = sampling
         self.prob = cross_probability
         self.paired = paired
-        self.path = _resolve_motion_path(bank_path)
-        self.pair_path = _resolve_motion_path(pair_path)
         if strategy not in ("aligned", "local"):
             raise ValueError(strategy)
         self.strategy = strategy
         self.tracking_only = tracking_only
         if tracking_only and self.prob:
             raise ValueError("Teacher receives A only")
+        self.native_only = native_only
+        if native_only:
+            if (
+                not (
+                    self.tracking_only
+                    and self.program
+                    and self.track_points
+                    and self.command_dim == 33
+                )
+                or self.transport
+            ):
+                raise ValueError(
+                    "Raw reference schedule requires the 33D tracking teacher"
+                )
+            from .grip_teacher import NAMES
+
+            self.names = list(NAMES)
+            return
+        self.path = _resolve_motion_path(bank_path)
+        self.pair_path = _resolve_motion_path(pair_path)
         with np.load(self.path) as z:
             if str(z["mode"]) != "reconstruct":
                 raise ValueError("Event labels require the aligned reconstruction bank")
@@ -144,11 +163,85 @@ class hand_request(ObservationV2):
                 ),
             )
 
+    def _calendar(self, c, fi, reference_indices, event_by_clip):
+        motion = c.motion
+        # Select a common post-contact goal distribution for A and B. Exclude
+        # goals already inside tolerance and episodes ending before the event.
+        contact = motion.contact_label[:, fi].gt(0).any(1)
+        starts = motion.clip_starts[:-1]
+        ids = torch.repeat_interleave(
+            torch.arange(len(starts), device=self.device), motion.clip_lengths
+        )
+        local = torch.arange(len(ids), device=self.device) - starts[ids]
+        first = torch.full_like(starts, len(ids)).scatter_reduce_(
+            0, ids, torch.where(contact, local, len(ids)), reduce="amin"
+        )
+        self.onset = first[reference_indices]
+        moved = (motion.object_pos_w - motion.object_pos_w[starts[ids]]).norm(
+            dim=-1
+        ) > 0.20
+        eligible = contact & moved & (local >= event_by_clip[ids] + 20)
+        clips = torch.arange(len(starts), device=self.device)
+        grid = torch.arange(int(motion.clip_lengths.max()), device=self.device)
+        valid = (grid[None] < motion.clip_lengths[:, None]) & eligible[
+            (starts[:, None] + grid).clamp_max(len(ids) - 1)
+        ]
+        c._goal_counts = valid.sum(1)
+        if (c._goal_counts == 0).any():
+            raise ValueError("No nontrivial post-contact goal for some hosts")
+        c._goal_table = valid.int().argsort(dim=1, descending=True, stable=True)
+        self.eval_goal = c._goal_table[clips, c._goal_counts // 2]
+
+    def _native(self, env, c):
+        # No generated trajectory, donor lookup or contact command. Only the
+        # scheduling integers are shared, preserving the A/B evaluation horizon.
+        import json
+        from pathlib import Path
+
+        m = c.motion
+        cues = json.loads(
+            (
+                Path(__file__).resolve().parents[2] / "configs/reference_events.json"
+            ).read_text()
+        )
+        with np.load(m.motion_path, allow_pickle=False) as raw:
+            names = list(raw["motion_names"])
+        assert list(cues) == names and m.num_clips in (len(names), 2 * len(names))
+        n = len(names)
+        self.families = [k.rsplit("_v", 1)[0] for k in names]
+        self.total = m.num_clips
+        self.sensors = [env.scene.sensors[f"hand_obj_{i}"] for i in range(12)]
+        self.body = [c.robot.body_names.index(k) for k in self.names]
+        fi = [m.body_names.index(k) for k in self.names]
+        ids = torch.arange(self.total, device=self.device)
+        self.event = torch.tensor(list(cues.values()), device=self.device)[ids % n]
+        self.active = (
+            (m.contact_label[m.frame_indices(ids, self.event)][:, fi] > 0)
+            .view(-1, 2, 6)
+            .any(-1)
+        )
+        assert self.active.any(-1).all()
+        self.held = (ids % n // 5 % 5) == 0
+        self._calendar(c, fi, ids, self.event)
+        if not self.paired:
+            valid = c._valid_clip_ids
+            c._valid_clip_ids = valid[(valid % n // 5 % 5) > 1]
+        self.host = torch.zeros(self.num_envs, dtype=torch.long, device=self.device)
+        self.choice = self.host
+        self.zero = torch.zeros(self.num_envs, self.command_dim, device=self.device)
+        print(
+            "Reference-only tracking: eligible IDs",
+            c._valid_clip_ids.tolist(),
+            flush=True,
+        )
+
     def _initialize(self, env):
         super()._initialize(env)
         c = self.command_manager
-        self.bank = b = GeneratedMotionBank(self.path, c.motion, self.device)
         c.hand_request = self
+        if self.native_only:
+            return self._native(env, c)
+        self.bank = b = GeneratedMotionBank(self.path, c.motion, self.device)
         if self.legacy:
             assert self.paired and not self.rich
             self.joint_ids = [b.joint_names.index(name) for name in c.robot.joint_names]
@@ -358,34 +451,10 @@ class hand_request(ObservationV2):
                     assert torch.isfinite(val).all()
                     setattr(self, attr, torch.cat((getattr(self, attr), val)))
                 self.pair_donor = torch.arange(n, device=self.device) + 4 * total
-        # Select a common post-contact goal distribution for A and B. Exclude
-        # goals already inside tolerance and episodes ending before the event.
-        contact = motion.contact_label[:, fi].gt(0).any(1)
-        starts = motion.clip_starts[:-1]
-        ids = torch.repeat_interleave(
-            torch.arange(len(starts), device=self.device), motion.clip_lengths
+        order = torch.arange(motion.num_clips, device=self.device)
+        self._calendar(
+            c, fi, b.reference_indices, self.event[b.sample_for_reference(order)]
         )
-        local = torch.arange(len(ids), device=self.device) - starts[ids]
-        first = torch.full_like(starts, len(ids)).scatter_reduce_(
-            0, ids, torch.where(contact, local, len(ids)), reduce="amin"
-        )
-        self.onset = first[b.reference_indices]
-        moved = (motion.object_pos_w - motion.object_pos_w[starts[ids]]).norm(
-            dim=-1
-        ) > 0.20
-        eligible = (
-            contact & moved & (local >= self.event[b.sample_for_reference(ids)] + 20)
-        )
-        clips = torch.arange(len(starts), device=self.device)
-        grid = torch.arange(int(motion.clip_lengths.max()), device=self.device)
-        valid = (grid[None] < motion.clip_lengths[:, None]) & eligible[
-            (starts[:, None] + grid).clamp_max(len(ids) - 1)
-        ]
-        c._goal_counts = valid.sum(1)
-        if (c._goal_counts == 0).any():
-            raise ValueError("No nontrivial post-contact goal for some hosts")
-        c._goal_table = valid.int().argsort(dim=1, descending=True, stable=True)
-        self.eval_goal = c._goal_table[clips, c._goal_counts // 2]
         if os.getenv("LOOP_EVAL"):
             assert self.paired and self.arm_points and self.track_points
             with np.load(os.environ["LOOP_EVAL"]) as pool:
@@ -519,6 +588,9 @@ class hand_request(ObservationV2):
             self.last_err = self.strict.float()
 
     def reset(self, env_ids, tensordict):
+        if self.native_only:
+            self.host[env_ids] = self.command_manager.clip_ids[env_ids]
+            return
         h = self.bank.sample_for_reference(self.command_manager.clip_ids[env_ids])
         if self.program:
             self.run[env_ids] = 0
@@ -630,6 +702,8 @@ class hand_request(ObservationV2):
         return u.square() * (3 - 2 * u) * changed
 
     def compute(self):
+        if self.native_only:
+            return self.zero
         if self.legacy:
             from .observations import generated_contact_b
 
@@ -725,6 +799,8 @@ class hand_request(ObservationV2):
         return SymmetryTransform(torch.tensor(indices), torch.tensor(signs))
 
     def score(self):
+        if self.native_only:
+            return self.zero[:, :1].clone()
         c = self.command_manager
         k = self.choice
         both = torch.stack([k, self.other], 1)
@@ -854,6 +930,8 @@ class hand_request(ObservationV2):
         return (reward + self.hit[:, 0] * goal)[:, None]
 
     def finish(self, ids):
+        if self.native_only:
+            return
         if hasattr(self, "pool_host"):
             return
         c = self.command_manager

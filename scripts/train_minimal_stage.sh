@@ -5,6 +5,13 @@ framework=${AA_FRAMEWORK_ROOT:-$(dirname "$root")/active-adaptation}
 stage=${1:?Usage: train_minimal_stage.sh teacher|student1|student2|student3 [checkpoint] [Hydra overrides...]}
 shift
 run_dir=${RUN_DIR:-$root/outputs/contact_precision/$stage}
+if [[ "$stage" == student1 && -z ${LOOP_EVAL:-} && -e "$(dirname "$run_dir")/.require_teacher_pass" ]]; then
+  if [[ ! -s "$(dirname "$run_dir")/teacher.accepted.sha256" ]] ||
+     ! (cd "$(dirname "$run_dir")" && sha256sum --check teacher.accepted.sha256); then
+    echo "Teacher review pending. Keeping all checkpoints, pausing before distillation." >&2
+    exit 75
+  fi
+fi
 checkpoint=()
 physics=${HOI_PHYSICS:-legacy}
 extra=("+task.objects.object.physics=$physics" "+task.command.physics=$physics")
