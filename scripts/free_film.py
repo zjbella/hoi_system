@@ -6,12 +6,42 @@ from pathlib import Path
 import numpy as np
 from contact_panel import ContactPanel, contact_trace
 from film import real, render
-from free_trial import LABELS, NOMINAL
+from free_trial import LABELS, NOMINAL, fixture
 from trial_film import decode
 
 
 def scenes(d, actor, mode, panel):
     p = np.load(d / "pool.npz")
+    if mode == "external":
+        # Play every task once, in the original order, using only the selected
+        # candidate. No extra lanes from the controlled request swap matrix.
+        states, setups, goals = fixture()
+        assert str(np.load(d / (actor + ".npz"))["applied_actor"]) == "torchscript"
+        assert not p["abstain"].any()
+        np.testing.assert_allclose(p["goal"], states["goal_pos_w"])
+        np.testing.assert_allclose(p["quat"], states["goal_quat_w"])
+        np.testing.assert_allclose(
+            p["mass_ratio"] * NOMINAL, states["mass_kg"], atol=1e-5
+        )
+        x, z = real(d / (actor + ".trace.npz"))
+        tactile = contact_trace(z)
+        np.testing.assert_array_equal(z["rows"], np.arange(27))
+        for keys in np.arange(27).reshape(9, 3):
+            np.testing.assert_array_equal(goals[keys], np.arange(3))
+            i = keys[0]
+            lanes = [x[k] for k in keys]
+            for a, _ in lanes:
+                np.testing.assert_allclose(a[0], lanes[0][0][0], atol=1e-4)
+            panel.append([(tactile, k, p["center"][k]) for k in keys])
+            note = f"{p['mass_ratio'][i] * NOMINAL:.2f} kg  /  top 1 only"
+            yield (
+                setups[i],
+                ["Goal = " + LABELS[k] for k in range(3)],
+                lanes,
+                int(p["clock"][i]),
+                note,
+            )
+        return
     lookup = np.arange(81).reshape(9, 3, 3)
     setups = p["setup"]
     sources = p["mode_id"]
@@ -68,7 +98,7 @@ if __name__ == "__main__":
     ap.add_argument(
         "--mode",
         default="selected",
-        choices=("selected", "fix_goal", "fix_mode", "generated"),
+        choices=("selected", "fix_goal", "fix_mode", "generated", "external"),
     )
     ap.add_argument("--step", default=2, type=int, choices=[1, 2, 5])
     ap.add_argument("--actor", default="program")

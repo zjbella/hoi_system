@@ -20,7 +20,7 @@ record(){
   fi
   test -s "$f.mp4" && test -s "$f.json"
 }
-for group in ${FILM_CASES:-teacher same_a same_b final source flow free changed generated transfer weights}; do
+for group in ${FILM_CASES:-teacher same_a same_b final source flow free changed switch generated transfer weights external}; do
  case $group in
   teacher)
     name="${tag}_teacher"
@@ -35,6 +35,8 @@ for group in ${FILM_CASES:-teacher same_a same_b final source flow free changed 
   transfer) record "$group" scripts/trial_film.py "$d/coverage" --actor program --contacts;;
   source) record "$group" scripts/trial_film.py "$d/sources_transfer" --actor program --contacts --goals 1;;
   free) record "$group" scripts/free_film.py "$d/free" --mode selected;;
+  external) record "$group" scripts/free_film.py "$root/external" --mode external;;
+  switch) record "$group" scripts/free_film.py "$d/free" --mode fix_goal;;
   changed) record "$group" scripts/free_film.py "$d/free" --mode fix_mode;;
   generated) record "$group" scripts/free_film.py "$d/free" --mode generated;;
   weights) record "$group" scripts/payload_film.py "$d/payload";;

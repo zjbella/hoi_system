@@ -29,5 +29,8 @@ python scripts/grasp_audit.py "$root/teacher_native"
 bash scripts/audit_student.sh student1 "$root/student1/final.pt" "$root/audit1"
 bash scripts/measure.sh student2 "$root/student2/final.pt" "$root/stage2_feedback"
 bash scripts/measure.sh program "$root/student3/final.pt" "$root/final_loop"
-if [[ ${FILMS:-1} == 1 ]];then bash scripts/record.sh "$tag";fi
+if ! test -s "$root/external/program.trace.npz";then
+  bash scripts/play_task.sh "$root/final_loop" "$root/final_loop/free/input.npz" "$root/external"
+fi
+if [[ ${FILMS:-1} == 1 ]];then bash scripts/record.sh "$tag";python scripts/review.py outputs/films;fi
 echo "$(date -Is) primary run complete, $root"

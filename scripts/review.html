@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="zh-Hans">
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>G1 · 小桌交互实验回放</title>
+<style>
+:root{color-scheme:dark;--base:#0b1320;--thin:#2a3b4c;--type:#eef4fa;--soft:#9db0c3;--mint:#87e9c9;--lemon:#ffca80}
+*{box-sizing:border-box}body{margin:0 auto;background:var(--base);color:var(--type);font:15px/1.5 system-ui,'PingFang SC','Microsoft YaHei',sans-serif;width:min(97%,1720px);font-variant-numeric:tabular-nums;padding:1.25rem 1.5rem}
+button,select,a{font:inherit;background:#152334;border:1px solid var(--thin);border-radius:.4rem;color:var(--type);padding:.38rem .62rem;cursor:pointer;text-decoration:none}button:hover,select:hover,a:hover{border-color:var(--mint)}
+button:focus-visible,select:focus-visible,a:focus-visible,input:focus-visible,video:focus-visible{outline:2px solid var(--mint)}
+header,.row,.tools{display:flex;align-items:center;gap:.65rem;flex-wrap:wrap}
+header{padding:0 0 .85rem;border-bottom:1px solid var(--thin);justify-content:space-between}
+small,.soft,.note,p{color:var(--soft)}.small{font-size:.85rem}
+.brand{border-left:3px solid var(--mint);padding-left:.6rem;font-weight:600;letter-spacing:.08em}
+h1{font-size:clamp(18px,2.3vw,30px);line-height:1.35;margin:.72em 0 .54em;font-weight:650}
+h2{font-size:1rem;margin:0}
+main{display:grid;grid-template-columns:minmax(0,1fr) 274px;gap:22px;margin-top:.7rem}
+.tools{gap:.4rem;margin:.52rem 0}
+#type{font-size:.82rem;color:var(--mint)}#type.generated{color:var(--lemon)}
+#film{width:100%;display:block;background:#0b1321;max-height:62vh;min-height:220px;border:1px solid var(--thin);border-radius:.6rem}
+#media{min-width:0}#camera{margin-left:auto}
+aside{min-width:0;display:flex;flex-direction:column;min-height:0;height:calc(100vh - 9.7rem);border-left:1px solid var(--thin);padding-left:1.1rem}
+#chapters{overflow:auto;margin-top:12px;scrollbar-color:#34495e var(--base);scrollbar-width:thin}
+.item{display:grid;width:100%;text-align:left;gap:.10rem .72rem;grid-template-columns:2ch 1fr;align-items:start;background:none;border-color:transparent;padding:.55rem .5rem;margin-bottom:.16rem}
+.item .no{color:#8096ae;font:13px/1.72 monospace}.item .title{font-weight:600;font-size:.96rem}
+.item .sub{font-size:.8rem;padding-top:.15rem;grid-column:2;color:var(--soft)}
+.item[aria-current=true]{background:#1b373d;border-color:#376055}.item[aria-current=true] .no,.item[aria-current=true] .title{color:var(--mint)}
+#time{font:14px/1.6 monospace;color:var(--mint);width:14ch;white-space:nowrap;text-align:right}
+#scrub{flex:1;accent-color:var(--mint);cursor:pointer;min-width:80px}
+#hint{margin:.36rem 0;font-size:.88rem}#msg{color:#ffae88}
+#status{margin-left:auto;color:var(--soft);font-size:.88rem}
+#filmList{max-width:90vw;width:min(24rem,74vw)}#repeat{accent-color:var(--mint)}
+label{cursor:pointer}a{font-size:.9rem}
+footer{border-top:1px solid var(--thin);padding:.68rem 0;margin-top:1rem;font-size:.85rem;color:var(--soft)}
+.mono{font-family:monospace}
+#lanes{display:flex;justify-content:space-around;gap:.5rem;flex-wrap:wrap;margin:.40rem 0;color:var(--soft);font-size:.82rem}
+#lanes span{padding:0 .35rem;font-variant-numeric:tabular-nums}
+@media(max-width:960px){main{grid-template-columns:1fr}aside{height:auto;max-height:50vh;border-left:none;padding:0}#chapters{display:grid;grid-template-columns:repeat(auto-fill,minmax(168px,1fr));gap:.4rem}body{padding:1rem .4rem}#film{max-height:75vh}#status{margin-left:0}#camera{margin-left:0}}
+</style>
+<header><div class="row"><span class="brand">G1 &nbsp; / &nbsp; 小桌交互实验</span><span id="count" class="soft small"></span></div>
+<div class="row"><label for="filmList" class="soft small">切换实验</label><select id="filmList"></select></div></header>
+<main>
+<section id="media">
+<div class="row"><span id="type"></span><span id="group" class="soft small"></span><span id="status"></span></div>
+<h1 id="title"></h1>
+<video id="film" aria-label="播放或暂停" tabindex="0" playsinline muted preload="metadata"></video>
+<div id="lanes"></div>
+<div class="row">
+<button id="play">播放</button><button id="prev" title="上一条">‹</button><button id="next" title="下一条">›</button>
+<input type="range" min="0" max="10" step="0.001" id="scrub" aria-label="当前回合时间">
+<span id="time"></span>
+</div>
+<div class="tools">
+<button id="begin">起点</button><button id="approach">接近</button><button id="event">指定时刻</button><button id="carry">随后 0.6 秒</button><button id="end">末帧</button>
+<select id="rate" aria-label="速度"><option value=".25">0.25×</option><option value=".5">0.5×</option><option selected>1×</option><option>1.5×</option><option>2×</option></select>
+<label class="soft small"><input type="checkbox" id="repeat"> 单条循环</label>
+<button id="full">全屏</button><a id="camera" download>原视频</a>
+</div>
+<p id="hint"></p><div role="status" id="msg"></div>
+</section>
+<aside><div class="row"><h2>完整回合</h2><span class="soft small" id="cc"></span></div><div id="chapters" aria-label="回合选择"></div></aside>
+</main>
+<footer>指定时刻是命令给出的接触时间，真实受力可能更早或更晚。各栏在本回合结束后停在最后一帧，数字为各栏记录时长。生成预览只显示运动学。物理回放使用 Isaac Lab 实测状态重绘，渲染不会重新推演动作。左右方向键可逐帧检查，空格键播放或暂停。</footer>
+<script type="application/json" id="data">__LOCAL_MANIFEST__</script>
+<script>
+"use strict";
+const $ = id=>document.getElementById(id), movie=$("film"), menu=$("filmList"), list=$("chapters"), bar=$("scrub");
+const {movies,groups}=JSON.parse($("data").textContent);
+const pad=n=>String(n).padStart(2,"0");
+const clock=s=>Math.floor(s/60)+"′"+pad(Math.floor(s)%60)+"″";
+let item, i=0, row, buttons=[], pending=null;
+$("count").textContent=movies.length+" 组录像 · "+movies.reduce((s,m)=>s+m.chapters.length,0)+" 个对照";
+for (const [g,name] of groups.entries()){
+  let group=document.createElement("optgroup");group.label=name;
+  for(const entry of movies.filter(x=>x.group===g)){
+    const opt=document.createElement("option");opt.value=entry.id;opt.textContent=entry.title;group.append(opt);
+  }
+  if(group.childElementCount)menu.append(group);
+}
+function word(parent,str,cls){let el=document.createElement("span");el.className=cls;el.textContent=str;parent.append(el)}
+function chapter(k){
+  if(buttons[i])buttons[i].removeAttribute("aria-current");
+  i=Math.max(0,Math.min(k,item.chapters.length-1));row=item.chapters[i];
+  buttons[i].setAttribute("aria-current","true");
+  const active=buttons[i], y=active.getBoundingClientRect(),r=list.getBoundingClientRect();
+  if(y.top<r.top || y.bottom>r.bottom)list.scrollTop+=y.top-r.top-r.height*.33;
+  $("cc").textContent=pad(i+1)+" / "+item.chapters.length;
+  $("status").textContent=row.name.replace("sub17_smalltable_","")+"  ·  "+row.note;
+  $("lanes").replaceChildren();
+  row.titles.forEach((s,n)=>word($("lanes"),s+"   "+(row.lengths[n]/50).toFixed(2)+" s",""));
+  bar.max=String(row.seconds-0.5/item.fps);
+  $("hint").textContent="本条指定时刻 "+row.event.toFixed(2)+" 秒。"+(item.preview?"短片段以接触为时间原点附近的局部建议，须配对查看物理执行。":"可拖动上方滑条定位这一条，也可使用视频内进度条浏览全部回合。");
+  try{history.replaceState(null,"","#"+item.id+"/"+(i+1))}catch(e){}
+}
+function seek(dt,pause=true){
+  if(pause)movie.pause();
+  dt=Math.max(0,Math.min(Number(bar.max),dt));
+  bar.value=dt;
+  if(movie.readyState<1){pending=dt;return}
+  movie.currentTime=row.start+dt;
+}
+function go(k){chapter(k);seek(0)}
+function load(id,k=0){
+  movie.pause();item=movies.find(x=>x.id===id)||movies[0];
+  menu.value=item.id;list.replaceChildren();$("msg").textContent="";
+  $("group").textContent=groups[item.group]+" · "+clock(item.seconds)+" · "+item.fps+" fps";
+  $("title").textContent=item.title;
+  $("type").textContent=item.preview?"运动学预览":"物理回放";
+  $("type").className=item.preview?"generated":"";
+  buttons=item.chapters.map((r,j)=>{
+    let b=document.createElement("button");b.className="item";
+    word(b,pad(j+1),"no");word(b,r.name.replace("sub17_smalltable_","")+"  ·  "+r.seconds.toFixed(1)+" s","title");
+    word(b,r.note,"sub");b.onclick=()=>go(j);list.append(b);return b;
+  });
+  list.scrollTop=0;chapter(k);
+  $("camera").href=item.id+".mp4";pending=0;movie.src=item.id+".mp4";
+}
+function update(){
+  if(!item||pending!==null||movie.seeking)return;
+  const t=movie.currentTime, end=row.start+row.seconds;
+  if($("repeat").checked && (t>=end-.001 || t<row.start-.001)) {
+    seek(0,false);return;
+  }
+  if(t>=end-.0001 || t<row.start-.001){
+    let n=item.chapters.findIndex(x=>x.start+x.seconds>t+.0001);
+    if(n>=0 && n!==i)chapter(n);
+  }
+  bar.value=Math.max(0,t-row.start);
+  $("time").textContent=(t-row.start).toFixed(2)+" / "+row.seconds.toFixed(2);
+}
+function speed(){movie.playbackRate=parseFloat($("rate").value)}
+movie.onloadedmetadata=()=>{let p=pending;pending=null;speed();seek(p||0);update()};
+movie.onerror=()=>{$("msg").textContent="视频无法读取。请在本地保留同目录 MP4，或用支持 H.264 的浏览器打开。"};
+function toggle(){movie.paused?movie.play():movie.pause()}
+$("play").onclick=toggle;
+movie.onclick=()=>{if(!document.fullscreenElement)toggle()};
+movie.onplay=()=>{$("play").textContent="暂停"};
+movie.onpause=()=>{$("play").textContent="播放"};
+$("full").onclick=()=>movie.requestFullscreen();
+document.onfullscreenchange=()=>{movie.controls=Boolean(document.fullscreenElement)};
+movie.ontimeupdate=update;movie.onseeked=update;
+movie.onended=()=>{if($("repeat").checked){seek(0,false);movie.play()}};
+$("rate").onchange=speed;
+menu.onchange=()=>load(menu.value);
+$("prev").onclick=()=>go(i-1);$("next").onclick=()=>go(i+1);
+bar.oninput=()=>seek(Number(bar.value));
+for(const [id,at] of Object.entries({begin:()=>0,approach:()=>row.event-.4,event:()=>row.event,carry:()=>row.event+.6,end:()=>row.seconds}))
+  $(id).onclick=()=>seek(at());
+document.addEventListener("keydown",e=>{
+  if(["INPUT","SELECT","A"].includes(e.target.tagName)||document.fullscreenElement||e.altKey||e.ctrlKey||e.metaKey)return;
+  if(e.key===" "){e.preventDefault();toggle()}
+  if(["ArrowLeft","ArrowRight"].includes(e.key)){e.preventDefault();seek(movie.currentTime-row.start+(e.key==="ArrowRight"?1:-1)/item.fps)}
+});
+const [cur,s]=location.hash.slice(1).split("/");
+load(cur,Math.max(0,Math.floor(Number(s)||1)-1));
+</script>
+</html>
