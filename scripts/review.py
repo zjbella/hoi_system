@@ -57,6 +57,7 @@ NAMES = {
     "pilot_free_mode": "固定请求 · 平移、举高、转向",
     "pilot_free_src": "固定目标 · 交叉替换请求",
     "pilot_contacts": "同源 A、跨示范 B、先验、重复 A",
+    "wrist_tactile": "复测 · 实际接触点随请求改变多少",
     "pilot_load": "同一请求 · 0.82 到 2.53 kg",
     "pilot_r2": "闭环前后 · 规则、先验与两轮反馈",
     "pilot_ablate": "去目标、质量或效果监督",
@@ -113,7 +114,7 @@ def info(p, verify=False):
             raise ValueError(f"Use --verify for {stem}")
         fps = fits[0]
     key = next((k for k in MAIN if stem.endswith("_" + k)), None)
-    if stem.startswith("pilot_"):
+    if stem.startswith("pilot_") or stem == "wrist_tactile":
         g = 2
     elif stem.startswith("old_"):
         g = 3

@@ -26,9 +26,13 @@ if ! test -s "$root/teacher_native/report.json";then
  RECORD=all bash scripts/check_teacher.sh "$root/teacher/final.pt" "$root/teacher_native"
 fi
 python scripts/grasp_audit.py "$root/teacher_native"
+python scripts/native_tasks.py "$root/teacher_native"
+python scripts/hand_breakdown.py "$root/teacher_native"
 bash scripts/audit_student.sh student1 "$root/student1/final.pt" "$root/audit1"
 bash scripts/measure.sh student2 "$root/student2/final.pt" "$root/stage2_feedback"
 bash scripts/measure.sh program "$root/student3/final.pt" "$root/final_loop"
+python scripts/paper_tables.py "$root/stage2_feedback" student2 "$root/tables/student2.md"
+python scripts/paper_tables.py "$root/final_loop" program "$root/tables/student3.md"
 if ! test -s "$root/external/program.trace.npz";then
   bash scripts/play_task.sh "$root/final_loop" "$root/final_loop/free/input.npz" "$root/external"
 fi
