@@ -200,6 +200,7 @@ def reward(r, touched, active, first, stable, phase, progress, angle, goal):
             6 * first.float()
             + r.acquired * (28 * progress + 1.25 * goal.float())
             + 0.65 * useful
+            + 0.50 * (r.partial_run >= 10)
             + 6 * newly_partial.float()
             + 18 * stable.float()
         )

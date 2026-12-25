@@ -27,6 +27,7 @@ EVENTS = (
     "clean_contact",
     "early_both",
 )
+RELIABILITY = EVENTS + ("first_joint", "end_stable", "retained_lift", "lost_lift")
 HORIZONS = (15, 30, 50)
 # xyz displacement / rotation vector / minimum vertex clearance / joint load fraction
 SCALE = np.array([0.25, 0.25, 0.25, 0.55, 0.55, 0.55, 0.30, 1.0], "f")
@@ -120,15 +121,18 @@ def physical(y):
     return (e / SCALE).clip(-4, 4).astype("f"), m
 
 
-def event_matrix(y):
-    return columns(*(y[k] for k in EVENTS))
+def event_matrix(y, labels=None):
+    if labels is None:
+        labels = RELIABILITY if "lost_lift" in y else EVENTS
+    return columns(*(y[k] for k in labels))
 
 
 def utility(s):
     # Primary objective and safety/quality tie breakers, fixed before test scoring.
-    return s @ np.array(
-        [0.12, 0.12, 1.0, 0.30, 0.60, 0.45, 0.10, -0.9, 0.18, -0.04], "f"
-    )
+    weights = [0.12, 0.12, 1.0, 0.30, 0.60, 0.45, 0.10, -0.9, 0.18, -0.04]
+    if s.shape[-1] == len(RELIABILITY):
+        weights.extend([0.3, 0.45, 0.50, -1.20])
+    return s @ np.asarray(weights, dtype="f")
 
 
 def group_ids(p):
@@ -158,7 +162,7 @@ def audit(p, y):
     assert p["active"].all()
 
 
-def net(size):
+def net(size, output=D):
     return nn.Sequential(
         nn.Linear(size, 128),
         nn.LayerNorm(128),
@@ -166,17 +170,17 @@ def net(size):
         nn.Dropout(0.08),
         nn.Linear(128, 96),
         nn.SiLU(),
-        nn.Linear(96, D + len(HORIZONS) * E),
+        nn.Linear(96, output + len(HORIZONS) * E),
     )
 
 
-def pack(p, y, blind=False):
+def pack(p, y, blind=False, labels=EVENTS):
     audit(p, y)
     ix = group_ids(p)
     e, mask = physical(y)
     x = observations(p, blind=blind, dim=int(y["command_dim"]))
     posture = p["task"][:, :53]
-    return [a[ix] for a in (x, posture, event_matrix(y), e, mask, p["split"])]
+    return [a[ix] for a in (x, posture, event_matrix(y, labels), e, mask, p["split"])]
 
 
 def fit(pairs, kind="effects", seeds=(3, 17, 38), epochs=110):
@@ -185,7 +189,9 @@ def fit(pairs, kind="effects", seeds=(3, 17, 38), epochs=110):
     dim = {int(y["command_dim"]) for _, y in pairs}
     actor = {str(y["checkpoint"]) for _, y in pairs}
     assert len(profile) == len(dim) == len(actor) == 1
-    data = [pack(p, y, kind == "blind") for p, y in pairs]
+    labels = RELIABILITY if all("lost_lift" in y for _, y in pairs) else EVENTS
+    width = len(labels)
+    data = [pack(p, y, kind == "blind", labels) for p, y in pairs]
     x, j, s, e, m, v = [torch.from_numpy(np.concatenate(t)) for t in zip(*data)]
     assert (v == v[:, :1]).all()
     fit, valid = v[:, 0] == 0, v[:, 0] == 1
@@ -204,14 +210,14 @@ def fit(pairs, kind="effects", seeds=(3, 17, 38), epochs=110):
     target = torch.softmax(1.7 * u, 1)
     states = []
     stops = []
-    weights = torch.from_numpy(utility(np.eye(D, dtype="f")))
+    weights = torch.from_numpy(utility(np.eye(width, dtype="f")))
     train_idx = torch.where(fit)[0]
     val_idx = torch.where(valid)[0]
 
     def loss(f, idx):
         z = f(x[idx])
-        logits = z[..., :D]
-        effect = z[..., D:].unflatten(-1, (len(HORIZONS), E))
+        logits = z[..., :width]
+        effect = z[..., width:].unflatten(-1, (len(HORIZONS), E))
         regression = F.smooth_l1_loss(effect, e[idx], reduction="none", beta=0.4).mean(
             -1
         )
@@ -225,7 +231,7 @@ def fit(pairs, kind="effects", seeds=(3, 17, 38), epochs=110):
 
     for seed in seeds:
         torch.manual_seed(seed)
-        f = net(x.size(-1))
+        f = net(x.size(-1), width)
         opt = torch.optim.AdamW(f.parameters(), lr=0.002, weight_decay=0.01)
         best = 1e6
         for epoch in range(epochs):
@@ -249,6 +255,7 @@ def fit(pairs, kind="effects", seeds=(3, 17, 38), epochs=110):
         stops.append(stop)
     return {
         "kind": kind,
+        "events": labels,
         "actor": actor.pop(),
         "profile": profile.pop(),
         "dim": dim.pop(),
@@ -265,18 +272,19 @@ def fit(pairs, kind="effects", seeds=(3, 17, 38), epochs=110):
 
 @torch.no_grad()
 def infer(p, ck):
+    width = len(ck.get("events", EVENTS))
     x = torch.from_numpy(observations(p, ck["kind"] == "blind", ck["dim"]))
     j = torch.from_numpy(p["task"][:, :53])
     x = torch.cat([x, (j - ck["mean"]) @ ck["B"]], -1)
     x = ((x - ck["mu"]) / ck["sd"]).clamp(-4, 4)
-    f = net(x.size(-1)).eval()
+    f = net(x.size(-1), width).eval()
     pred = []
     for state in ck["states"]:
         f.load_state_dict(state)
         pred.append(f(x))
     z = torch.stack(pred)
-    event = z[..., :D].sigmoid().numpy()
-    e = z[..., D:].unflatten(-1, (len(HORIZONS), E)).numpy() * SCALE
+    event = z[..., :width].sigmoid().numpy()
+    e = z[..., width:].unflatten(-1, (len(HORIZONS), E)).numpy() * SCALE
     score = utility(event)
     return {
         "events": event.mean(0),
@@ -320,6 +328,8 @@ METRICS = (
     "aligned_joint",
     "stable",
     "end_stable",
+    "retained_lift",
+    "lost_lift",
     "clean_hold",
     "carry",
     "height_only",
@@ -388,6 +398,8 @@ def main():
         extra = {k: v["utility"] for k, v in pred.items() if k != "effects"}
         np.savez(args.out / (d.name + "_forecast.npz"), **pred["effects"], **extra)
         for split in (1, 2):
+            if not np.any(p["split"] == split):
+                continue
             stats, _ = summarize_scores(p, y, pred["effects"], split, extra)
             report[f"{d.name}_split{split}"] = stats
             print(

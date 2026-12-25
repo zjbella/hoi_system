@@ -25,6 +25,8 @@ def accepted(p, y):
     )
     useful = y["joint"] | y["partial"] | y["height_only"]
     good = ok & useful
+    if "lost_lift" in y:
+        good &= ~y["lost_lift"]
     # Approximate successes are welcome. A later correction does not displace
     # an equally successful correct first grip from the same setup.
     first = y["first_region"] & good
@@ -38,6 +40,8 @@ def accepted(p, y):
         + 0.7 * y["stable"]
         + 0.4 * y["partial"]
         + 0.3 * y["height_only"]
+        + 0.45 * y["end_stable"]
+        + 0.45 * y.get("retained_lift", 0.0)
     ) * (0.4 + 0.6 * y["first_region"])
     h = p["host"][ix]
     group = np.bincount(h, weights=quality[ix])

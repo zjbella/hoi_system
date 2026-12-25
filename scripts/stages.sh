@@ -49,13 +49,18 @@ for stage in teacher student1 student2 student3; do
            '~task.reward.object.motion_hand_obj_relative_pos_error_exp' '~task.reward.object.goal_success_bonus')
   else
     if [[ ${TRAIN_REPLAY:-off} != off && ! -s $TRAIN_REPLAY/feedback.npz ]];then
-      echo "No accepted physical requests collected yet. Training on the non-replay mixture."
+      if [[ ${FRESH_FEEDBACK:-0} == 1 ]];then
+        echo "Calibrating the Student2 checkpoint before transport PPO."
+      else
+        echo "No accepted physical requests collected yet. Training on the non-replay mixture."
+      fi
       export TRAIN_REPLAY=off
     fi
     args+=('~task.reward.goal.goal_success_bonus' '~task.reward.goal.goal_root_position_error_exp'
            '~task.reward.goal.goal_root_orientation_error_exp' '~task.reward.regularization.smp_guidance_reward')
   fi
   export FIDELITY_STEPS=$((frames/(N*ranks)))
+  git rev-parse HEAD > "$RUN_DIR/code_revision.txt"
   echo "$(date -Is) $stage global frames=$frames per rank=$N"
   "${cmd[@]}" "${args[@]}" total_frames="$frames" exp_name="program_${stage}" >"$RUN_DIR/run.log" 2>&1
   ck=$(python -c 'import yaml,sys;print(yaml.safe_load(open(sys.argv[1]))["run_dir"]+"/checkpoint_final.pt")' "$AA_RUN_STATE_DIR/run_state.yaml")

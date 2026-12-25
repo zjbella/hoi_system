@@ -1,8 +1,9 @@
 """Conditional flow matching on SHORT PHYSICAL RESPONSES.
 
-The pretraining prior remains independently reproducible. This second flow is
-fit to training-family clips actually executed in Isaac, anchored at first
-bilateral force. It jointly generates full-body poses and post-contact effects.
+The pretraining prior remains independently reproducible. Compare the executed
+pose at first load with the REQUEST that elicited the behavior. The latter avoids
+substituting the policy's tracking bias for a command. The auxiliary target always
+comes from the simulator. Only training families contribute any flow targets.
 No reference clip, index or simulator is used in the sampling function.
 """
 
@@ -82,8 +83,16 @@ def motion_features(state):
     ).astype("f")
 
 
-def conditioning(p):
+def conditioning(p, condition="full"):
     t = p["task"]
+    if condition == "no_goal":
+        t = t.copy()
+        t[:, -9:] = np.asarray([0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0])
+        p = {**p, "task": t}
+    elif condition == "no_mass":
+        p = {**p, "mass_ratio": np.ones(len(t), "f")}
+    elif condition != "full":
+        raise ValueError(condition)
     b = quarter(t)
     # Canonical orientation residual and velocities in the same object coordinates.
     base = t[:, 53:56]
@@ -103,7 +112,7 @@ def conditioning(p):
     return geo, columns(t[:, :53], t[:, 71:124])
 
 
-def feedback(p, y, m):
+def feedback(p, y, m, condition="full"):
     audit(p, y)
     rows = m["rows"]
     assert (p["split"][rows] == 0).all()
@@ -138,9 +147,50 @@ def feedback(p, y, m):
     weight /= den[ix // k].clip(0.01)
     assert np.isfinite(x).all() and (weight > 0).all()
     a, b = conditioning(
-        {key: p[key][ix] for key in ("task", "clock", "mass_ratio") if key in p}
+        {key: p[key][ix] for key in ("task", "clock", "mass_ratio") if key in p},
+        condition,
     )
     return x, extra, a, b, weight.astype("f"), p["host"][ix]
+
+
+def accepted_requests(p, y, _, condition="full"):
+    """Advantage-weighted flow on proposed clips with *measured* effect targets.
+
+    Jointly predict a 300 ms translation, SO(3) log, sustained minimum clearance
+    and loaded time. The last 3 pose knots remain a motion-prior proposal. They
+    are never treated as measured consequences of executing the command.
+    """
+    audit(p, y)
+    eligible = (p["split"] == 0) & y["valid_15"] & ~y["fall"]
+    if "donor" in p:
+        eligible &= p["lane"] >= 2
+    eligible &= (p["miss"] <= 0.060) & (p["penetration"] <= 0.035)
+    eligible &= y["joint"] | y["partial"] | y["height_only"]
+    if "lost_lift" in y:
+        eligible &= ~y["lost_lift"]
+    ix = np.flatnonzero(eligible)
+    assert (p["host"][ix] // 5 % 5 > 1).all()
+    b = quarter(p["task"][ix])
+    x = transform(p["clip"][ix], b)
+    measured = y["effect_15"][ix]
+    extra = columns(
+        rotate_vectors(measured[:, :6], b),
+        y["requested_held_lift"][ix],
+        np.minimum(y["loaded_seconds"][ix], 3.0),
+    )
+    z = (
+        utility(event_matrix(y))[ix]
+        + 0.55 * y["first_region"][ix]
+        + 0.15 * y["height_only"][ix]
+    )
+    w = np.exp(np.clip(1.65 * (z - 2.0), -5.0, 3.0))
+    group = ix // (1 + int(p["lane"].max()))
+    w = w / np.bincount(group, weights=w)[group].clip(0.05)
+    a, j = conditioning(
+        {k: p[k][ix] for k in ("task", "mass_ratio", "clock") if k in p}, condition
+    )
+    assert np.isfinite(x).all() and (w > 0).all()
+    return x, extra, a, j, w.astype("f"), p["host"][ix]
 
 
 def norm(x, floor):
@@ -170,12 +220,15 @@ class Flow(nn.Module):
         )
 
 
-def fit(pairs, steps=1400, seed=53):
+def fit(
+    pairs, steps=1400, seed=53, target="executed", condition="full", effect_loss=0.4
+):
     torch.manual_seed(seed)
     actors = {str(y["checkpoint"]) for _, y, _ in pairs}
     profiles = {str(y["physics"]) for _, y, _ in pairs}
     assert len(actors) == len(profiles) == 1
-    records = [feedback(p, y, m) for p, y, m in pairs]
+    selector = {"executed": feedback, "request": accepted_requests}[target]
+    records = [selector(p, y, m, condition) for p, y, m in pairs]
     x, extra, a, b, w, h = [torch.from_numpy(np.concatenate(t)) for t in zip(*records)]
     if len(x) < 32:
         raise ValueError("Insufficient physically executed training clips")
@@ -183,6 +236,11 @@ def fit(pairs, steps=1400, seed=53):
     xm = ((x - m) / s).flatten(1)
     B, scale = basis(xm, min(36, len(x) // 2))
     code = (xm @ B) / scale
+    if effect_loss < 0:
+        raise ValueError("The effect loss must be nonnegative")
+    if effect_loss == 0:
+        # Omit measured effects from both the input to the flow and the loss.
+        extra = torch.zeros_like(extra)
     em, es = norm(extra, 0.03)
     bm, bs = norm(b, 0.10)
     P, ps = basis((b - bm) / bs, 8)
@@ -199,9 +257,11 @@ def fit(pairs, steps=1400, seed=53):
         x0 = torch.randn_like(x1)
         t = torch.rand(len(x1), 1)
         noisy = c[row] + 0.035 * torch.randn_like(c[row])
+        if effect_loss == 0:
+            x0[:, -8:] = 0
         pred = f(torch.lerp(x0, x1, t), t, noisy)
         error = (pred - (x1 - x0)).square()
-        loss = error[:, :-8].mean() + 0.4 * error[:, -8:].mean()
+        loss = error[:, :-8].mean() + effect_loss * error[:, -8:].mean()
         opt.zero_grad(set_to_none=True)
         loss.backward()
         nn.utils.clip_grad_norm_(f.parameters(), 1.0)
@@ -230,16 +290,22 @@ def fit(pairs, steps=1400, seed=53):
         "seed": seed,
         "training_starts": len(h.unique()),
         "post_dim": 8,
+        "target": target,
+        "condition": condition,
+        "effect_loss": effect_loss,
         "steps": steps,
     }
 
 
 @torch.no_grad()
-def sample(task, mass_ratio, clock, ck, k=8, seed=233, steps=32):
+def sample(task, mass_ratio, clock, ck, k=8, seed=233, steps=32, noise_group=None):
     """Sample without access to held demonstrations. CPU reproducible Heun integration."""
     a, b = [
         torch.from_numpy(t)
-        for t in conditioning({"task": task, "mass_ratio": mass_ratio, "clock": clock})
+        for t in conditioning(
+            {"task": task, "mass_ratio": mass_ratio, "clock": clock},
+            ck.get("condition", "full"),
+        )
     ]
     pose = (b - ck["bm"]) / ck["bs"]
     ctx = torch.cat((a, (pose @ ck["P"]) / ck["ps"]), 1)
@@ -250,10 +316,21 @@ def sample(task, mass_ratio, clock, ck, k=8, seed=233, steps=32):
     u = torch.randn(
         len(c), len(ck["scale"]) + 8, generator=torch.Generator().manual_seed(seed)
     )
+    if noise_group is not None:
+        _, group = np.unique(noise_group, return_inverse=True)
+        assert len(group) == len(task)
+        u = u.reshape(len(task), k, -1)[torch.as_tensor(group)].flatten(0, 1)
+    predict_post = ck.get("effect_loss", 0.4) > 0
+    if not predict_post:
+        u[:, -8:] = 0
     for i in range(steps):
         t = u.new_full((len(u), 1), i / steps)
         v = f(u, t, c)
+        if not predict_post:
+            v[:, -8:] = 0
         u = u + (v + f(u + v / steps, t + 1 / steps, c)) / (2 * steps)
+        if not predict_post:
+            u[:, -8:] = 0
     z = u[:, :-8].clamp(-4, 4)
     x = ck["m"] + ck["s"] * ((z * ck["scale"]) @ ck["B"].T).reshape(-1, *ck["m"].shape)
     target = (u[:, -8:] * ck["es"] + ck["em"]).numpy()
@@ -267,7 +344,7 @@ def rotate_vectors(x, b):
     return (x.reshape(len(b), -1, 3) @ b).reshape(x.shape)
 
 
-def load_groups(dirs, actor):
+def load_groups(dirs, actor, target="executed"):
     pairs = []
     for d in dirs:
         assert not (d / (actor + "_physics_errors.log")).stat().st_size
@@ -275,7 +352,7 @@ def load_groups(dirs, actor):
             (
                 read(d / "pool.npz"),
                 read(d / (actor + ".npz")),
-                read(d / (actor + ".motions.npz")),
+                read(d / (actor + ".motions.npz")) if target == "executed" else None,
             )
         )
     return pairs
@@ -287,11 +364,22 @@ if __name__ == "__main__":
     parser.add_argument("dirs", nargs="+", type=Path)
     parser.add_argument("--actor", default="wrist")
     parser.add_argument("--steps", type=int, default=1400)
+    parser.add_argument("--target", choices=("executed", "request"), default="executed")
+    parser.add_argument(
+        "--condition", choices=("full", "no_goal", "no_mass"), default="full"
+    )
+    parser.add_argument("--effect-loss", type=float, default=0.4)
     args = parser.parse_args()
     torch.set_num_threads(3)
-    ck = fit(load_groups(args.dirs, args.actor), args.steps)
+    ck = fit(
+        load_groups(args.dirs, args.actor, args.target),
+        args.steps,
+        target=args.target,
+        condition=args.condition,
+        effect_loss=args.effect_loss,
+    )
     args.out.mkdir(parents=True, exist_ok=True)
     torch.save(ck, args.out / "response_flow.pt")
-    report = {key: v for key, v in ck.items() if isinstance(v, (str, int))}
+    report = {key: v for key, v in ck.items() if isinstance(v, (str, int, float))}
     print(report)
     (args.out / "flow_summary.json").write_text(json.dumps(report, indent=2))

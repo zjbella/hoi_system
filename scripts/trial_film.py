@@ -9,6 +9,10 @@ from scipy.spatial.transform import Rotation
 
 LABELS = ("Horizontal goal", "Lift goal", "Yaw goal")
 TITLES = {
+    "no_goal_refreshed": "No goal in flow",
+    "no_mass_refreshed": "No mass in flow",
+    "no_effect_refreshed": "No effect loss",
+    "full_refreshed": "Full flow",
     "rule": "Goal rule",
     "first": "Fixed C0",
     "fixed_effects": "Fixed | selector",
@@ -105,7 +109,19 @@ if __name__ == "__main__":
         default=["rule", "anchor_effects", "response_effects", "union_effects"],
     )
     ap.add_argument("--step", type=int, default=2, choices=[1, 2, 5])
+    ap.add_argument(
+        "--causal",
+        action="store_true",
+        help="Compare the four generators using a common refreshed selector.",
+    )
     args = ap.parse_args()
+    if args.causal:
+        args.methods = [
+            "no_goal_refreshed",
+            "no_mass_refreshed",
+            "no_effect_refreshed",
+            "full_refreshed",
+        ]
     render(
         Path("outputs/films") / (args.name + ".mp4"),
         scenes(args.directory, args.actor, args.goals, args.open_loop, args.methods),

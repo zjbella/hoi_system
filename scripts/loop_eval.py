@@ -112,9 +112,53 @@ def evaluate(cfg: TrainConfig):
         for name in ("future", "goal", "supervision"):
             if name in changed:
                 changed[name] = torch.zeros_like(changed[name]) + 5.0
+        base_action = actor(td.clone())["action"]
         torch.testing.assert_close(
-            actor(td.clone())["action"], actor(changed)["action"], rtol=0, atol=1e-6
+            base_action, actor(changed)["action"], rtol=0, atol=1e-6
         )
+
+        def probe_live(td):
+            base_action = actor(td.clone())["action"]
+            changed = td.clone()
+            for name in ("future", "goal", "supervision"):
+                if name in changed:
+                    changed[name] = torch.zeros_like(changed[name]) + 5.0
+            torch.testing.assert_close(
+                base_action, actor(changed)["action"], rtol=0, atol=1e-6
+            )
+            assert td["mode"].abs().sum() > 0 and td["longterm"].abs().sum() > 0
+            print("Intervention also passed on a nonzero observation", flush=True)
+            if os.getenv("EXPLAIN_ACTOR") != "1":
+                return
+            # Hold state fixed. Intervention is ONLY on an input tensor. These
+            # probe actions never affect the simulator state or the policy rollout.
+            mode = td["mode"]
+            probe = {}
+            for name in ("mode", "longterm"):
+                blinded = td.clone()
+                blinded[name].zero_()
+                probe["without_" + name] = actor(blinded)["action"].cpu().numpy()
+            np.savez_compressed(
+                Path(os.environ["LOOP_RESULT"]).with_suffix(".reset.npz"),
+                policy=str(cfg.checkpoint_path),
+                step=1,
+                **{
+                    k: td[k].cpu().numpy()
+                    for k in ("longterm", "extero", "is_init", "adapt_hx")
+                },
+                proprio=td["policy"].cpu().numpy(),
+                mode=mode.cpu().numpy(),
+                action=base_action.cpu().numpy(),
+                state=reset.flatten(0, 1).cpu().numpy(),
+                **probe,
+            )
+
+        audit = None
+        if os.getenv("CHECK_CONTROLLER") == "1":
+            from export_student import Audit
+
+            assert pool_dim == 33 and policy.cfg.stage == "student2"
+            audit = Audit(cfg.checkpoint_path, r.device)
         print("Student actor future intervention passed", flush=True)
         done = torch.zeros_like(r.host, dtype=torch.bool)
         fall = done.clone()
@@ -238,6 +282,10 @@ def evaluate(cfg: TrainConfig):
         for step in range(int(env.base_env.max_episode_length.max()) + 4):
             if step % 100 == 0:
                 print("step", step, "done", int(done.sum()), flush=True)
+            if step == 1:
+                probe_live(td)
+            if audit is not None:
+                audit.check(td, c, r, actor)
             tr, td = env.step_and_maybe_reset(actor(td))
             for name in ("fall_over", "root_height_below"):
                 fall |= (
@@ -246,6 +294,8 @@ def evaluate(cfg: TrainConfig):
             done |= tr["next", "done"].flatten()
             if done.all():
                 break
+        if audit is not None:
+            audit.finish(Path(os.environ["LOOP_RESULT"]).with_suffix(".portable.json"))
         assert done.all() and len(frames) == step + 1
         live, t, old, correct, both, d, a, proj, dz, force, faithful = torch.stack(
             frames

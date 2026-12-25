@@ -32,7 +32,7 @@ def physics():
             titles,
             lanes,
             z["clock"][j],
-            f"{'Push' if z['goal_id'][j] == 0 else 'Lift'} / C{z['mode_id'][j]}",
+            f"{'Horizontal' if z['goal_id'][j] == 0 else 'Lift'} / C{z['mode_id'][j]}",
         )
 
 
@@ -48,7 +48,7 @@ def transfer(trace, modes=(0, 4)):
             np.testing.assert_allclose(x[0], lanes[0][0][0], atol=0.0001)
         yield (
             h,
-            [f"C{s} | {g}" for s in modes for g in ("Push", "Lift")],
+            [f"C{s} | {g}" for s in modes for g in ("Horizontal", "Lift")],
             lanes,
             z["clock"][idx[0]],
             "Same mode / new goal",

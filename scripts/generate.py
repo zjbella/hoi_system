@@ -74,9 +74,9 @@ def attach(proposals, c, mass, clock, k):
     return proposals
 
 
-def physical_set(c, mass, clock, ck, k, seed, names, repair=0):
+def physical_set(c, mass, clock, ck, k, seed, names, repair=0, noise_group=None):
     """Pure learned sampler. No exemplar-neighbour search in this branch."""
-    x, post = sample(c, mass, clock, ck, k, seed)
+    x, post = sample(c, mass, clock, ck, k, seed, noise_group=noise_group)
     fk, bounds = infrastructure(names, "cpu")
     x = prepare(torch.from_numpy(x), fk)
     if repair:
@@ -164,7 +164,7 @@ def deploy(x, head, flow, k=8, seed=370, links="configs/links.npz", repair=0):
     out = choose(p, f, len(c))
     out.update(
         binding(z, clock, mass, head),
-        event_names=np.asarray(EVENTS),
+        event_names=np.asarray(head.get("events", EVENTS)),
         task=c,
         predicted_response=p["predicted_response"][
             np.arange(len(c)) * k + out["proposal"]

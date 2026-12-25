@@ -4,6 +4,7 @@ import argparse
 import io
 import json
 import subprocess
+from fractions import Fraction
 from pathlib import Path
 
 from PIL import Image, ImageDraw
@@ -43,15 +44,37 @@ def main():
     a = ap.parse_args()
     m = a.name.with_suffix(".mp4")
     meta = json.loads(m.with_suffix(".json").read_text())
+    fps = float(
+        Fraction(
+            subprocess.check_output(
+                [
+                    "ffprobe",
+                    "-v",
+                    "error",
+                    "-select_streams",
+                    "v:0",
+                    "-show_entries",
+                    "stream=avg_frame_rate",
+                    "-of",
+                    "default=nokey=1:noprint_wrappers=1",
+                    str(m),
+                ],
+                text=True,
+            ).strip()
+        )
+    )
     shots = []
     for i in a.indices or range(1, len(meta) + 1):
         row = meta[i - 1]
         for s in a.times:
-            t = row["start"] + min(
-                row["seconds"] - 0.08,
-                row["event"] + float(s) if s != "end" else row["seconds"],
+            first = round(row["start"] * fps)
+            last = first + round(row["seconds"] * fps) - 1
+            target = (
+                first + round((row["event"] + float(s)) * fps) if s != "end" else last
             )
-            shot = sample(m, t, a.width, a.crop)
+            t = min(last, max(first, target)) / fps
+            # ffmpeg seeks to first frame >= t. Avoid a rounding-up to next chapter.
+            shot = sample(m, max(0, t - 0.001), a.width, a.crop)
             d = ImageDraw.Draw(shot)
             d.rectangle((0, 0, 114, 13), fill="black")
             d.text((2, 1), f"#{i}  h{row['host']}  {t:.2f}s", fill="white")

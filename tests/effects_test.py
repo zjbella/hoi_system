@@ -75,6 +75,26 @@ def check():
         torch.ones(n),
         vertices,
     )
+    assert data["retained_lift"].tolist() == [1, 0, 0, 0, 0, 0, 0]
+    assert data["lost_lift"].tolist() == [0, 0, 0, 0, 0, 1, 0]
+    dropped = poses.clone()
+    dropped[55:, 0] = start[0]
+    later = physical_metrics(
+        start,
+        goal,
+        torch.cat((dropped, torch.zeros(T, n, 3)), -1),
+        live,
+        event,
+        event,
+        both,
+        fall,
+        torch.arange(T)[:, None] - 10,
+        torch.ones(n),
+        vertices,
+    )
+    assert (
+        later["lost_lift"][0] and later["partial"][0] and not later["retained_lift"][0]
+    )
     assert data["partial"].tolist() == [1, 0, 0, 1, 0, 0, 0]
     assert data["slide"].tolist() == [0, 0, 0, 1, 0, 0, 0]
     assert data["valid_50"].tolist() == [1, 1, 1, 1, 0, 1, 0]

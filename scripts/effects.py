@@ -176,7 +176,23 @@ def physical_metrics(
     prior_wrong = (onset + 5 < match) & event.any(0)
     clean = aligned.any(0) & ~prior_wrong & (pre_motion <= 0.05)
     strict_pos = (distance <= 0.15) & (err <= 0.40)
+    final_index = live.long().sum(0) - 1
+
+    def last(x):
+        return x.gather(0, final_index[None])[0]
+
+    achieved_height = lifted & streak(
+        contact & on & (bottom >= 0.70 * dst_bottom), 10
+    ).any(0)
+    retained = lifted & last(streak(contact & raise_ok, 10)) & ~fall
+    # Distinguish a small tracking miss from a clear final loss of the load.
+    lost = achieved_height & (
+        (last(bottom) < 0.40 * dst_bottom) | (last(err) > 1.0) | fall
+    )
     out = {
+        "end_clearance": last(bottom),
+        "retained_lift": retained,
+        "lost_lift": lost,
         "precontact_motion": pre_motion,
         "prior_loaded": prior_wrong,
         "clean_contact": clean,
