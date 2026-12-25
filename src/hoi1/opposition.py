@@ -57,3 +57,39 @@ def match(links, target, labels, forces, boxes):
     hand = (value * weight).sum(-1) / weight.sum(-1)
     active = labels.any(-1)
     return (hand * active).sum(-1) / active.sum(-1).clamp_min(1)
+
+
+def hand_onsets(labels, lengths):
+    """First labelled tick per hand and per demonstration. -1 means never active."""
+    assert labels.ndim == 3 and labels.shape[1] == 2
+    start = lengths.cumsum(0) - lengths
+    host = torch.arange(len(lengths), device=labels.device).repeat_interleave(
+        lengths, output_size=len(labels)
+    )
+    t = torch.arange(len(labels), device=labels.device) - start[host]
+    first = torch.full(
+        (len(lengths), 2), len(labels), device=labels.device, dtype=t.dtype
+    )
+    first.scatter_reduce_(
+        0,
+        host[:, None].expand(-1, 2),
+        torch.where(labels.any(-1), t[:, None], len(labels)),
+        reduce="amin",
+    )
+    return first.masked_fill(first == len(labels), -1)
+
+
+def arrival(actual, reference, onsets, step):
+    """Dense object-relative landmark precision in a short, reference-timed pulse.
+
+    The first label of each hand can precede the selected cue by over a second.
+    Broad and narrow kernels reward both approaching and aligning a hand before load.
+    Hands without a reference contact contribute nothing, even at reset time.
+    """
+    lag = step[:, None] - onsets
+    gate = torch.minimum((lag + 40) / 20.0, (15 - lag) / 10.0).clamp(0, 1) * (
+        onsets >= 0
+    )
+    d2 = (actual - reference).square().sum(-1)
+    precision = 0.4 / (1 + d2 / 0.10**2) + 0.6 / (1 + d2 / 0.03**2)
+    return (gate * precision.mean(-1)).sum(-1) / gate.sum(-1).clamp_min(1)

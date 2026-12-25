@@ -207,10 +207,15 @@ class reference_hand_tracking(RewardV2):
 class reference_opposition(RewardV2):
     """Optional teacher ablation. Reference-conditioned contact shape around the rim."""
 
+    def __init__(self, weight: float, arrival_weight: float = 0.0):
+        super().__init__(weight)
+        self.arrival_weight = float(arrival_weight)
+
     def _initialize(self, env):
         super()._initialize(env)
         import numpy as np
         import trimesh
+
         from .commands.data import object_assets_dir
 
         c = self.command_manager
@@ -227,8 +232,14 @@ class reference_opposition(RewardV2):
         self.sim = [c.robot.body_names.index(n) for n in NAMES]
         self.filtered = [env.scene.sensors[f"hand_obj_{i}"] for i in range(12)]
 
+        if self.arrival_weight:
+            from .opposition import hand_onsets
+
+            label = c.motion.contact_label[:, self.ref].gt(0).view(-1, 2, 6)
+            self.starts = hand_onsets(label, c.motion.clip_lengths)
+
     def _compute(self):
-        from .opposition import match
+        from .opposition import arrival, match
 
         c = self.command_manager
 
@@ -248,4 +259,8 @@ class reference_opposition(RewardV2):
             .reshape(-1, 2, 6)
         )
         v = match(x, y, labels[:, :, 1:], force[:, :, 1:], self.boxes)
+        if self.arrival_weight:
+            v = v + self.arrival_weight * arrival(
+                x, y, self.starts[c.clip_ids], c.time_steps
+            )
         return (1.0 - freedom(c)) * v[:, None]

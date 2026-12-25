@@ -1,0 +1,8 @@
+# @package task
+defaults:
+  - G1HoiObjTrackOpposition
+  - _self_
+name: G1HoiObjTrackArrival
+reward:
+  object:
+    reference_opposition: {arrival_weight: 1.0}
