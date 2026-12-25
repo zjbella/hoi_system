@@ -8,5 +8,5 @@ __pycache__/
 .hydra/
 
 evidence/
-films/
+/films
 frames/

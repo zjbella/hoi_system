@@ -5,7 +5,7 @@
 **实验范围。** 一种 WEAVE 小桌，Isaac Lab 刚体仿真，双手为闭环主实验。单手用来诊断 Teacher。桌板接触可以是正确动作，不设禁止接触上表面的奖励。质量变化包含同比例惯量变化。未检验不同网格、障碍物或真实机器人。生成和打分基于已测策略的能力，不能把一次失败解释成物理不可行。
 
 - [评测协议](PROTOCOL.md)给出了预先确定的分组、主要对照、容差和失败定义。指标和训练奖励有意分开。
-- [实验记录](JOURNAL.md)含时间、工程修复和早期结果。[旧执行器闭环预实验](tables/pilot.md)单独列出历史试验，避免与新版混读。[第一轮方案](LEGACY.md)和[历史结果](RESULTS.md)只供复现旧模型。
+- [实验记录](JOURNAL.md)含时间、工程修复和早期结果。[论文思路和实验分析](PAPER.md)与[旧执行器闭环预实验](tables/pilot.md)单独列出历史试验，避免与新版混读。[第一轮方案](LEGACY.md)和[历史结果](RESULTS.md)只供复现旧模型。
 - 工作站为 rp-5090 的 `/home/btx0424/zhangjin/hoi_system`，本地镜像为 `/home/zhangjin/storage/object_hoi/outputs/hoi_system`。下文命令从服务器项目根目录运行。目录内有独立 Git 历史，权重与素材不进 Git。
 
 ## 一条主线
