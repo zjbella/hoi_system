@@ -1,4 +1,4 @@
-"""Optional teacher-only posture prior for the twelve driven hand joints.
+"""Optional teacher-only arm and hand posture target, default twelve digit drivers.
 
 The reference supplies positions, not motor torques. A soft imitation target
 leaves the PD policy free to choose different motor targets under load. This
@@ -23,16 +23,33 @@ DIGITS = tuple(
 )
 
 
+ARMS = tuple(
+    f"{side}_{part}_joint"
+    for side in ("left", "right")
+    for part in (
+        "shoulder_pitch",
+        "shoulder_roll",
+        "shoulder_yaw",
+        "elbow",
+        "wrist_roll",
+        "wrist_pitch",
+        "wrist_yaw",
+    )
+)
+DRIVERS = {"digits": DIGITS, "arms": ARMS, "all": ARMS + DIGITS}
+
+
 class DigitTarget:
     """Read only at collection time, never in player or student inference."""
 
-    def __init__(self, env):
+    def __init__(self, env, scope="digits"):
+        drivers = DRIVERS[scope]
         self.c = env.command_manager
         (self.motor,) = env.action_manager.action_managers
         if len(self.motor.joint_names) != env.action_spec.shape[-1]:
             raise ValueError("Requires one joint position action per driver")
-        self.action = [self.motor.joint_names.index(k) for k in DIGITS]
-        self.ref = [self.c.motion.joint_names.index(k) for k in DIGITS]
+        self.action = [self.motor.joint_names.index(k) for k in drivers]
+        self.ref = [self.c.motion.joint_names.index(k) for k in drivers]
         self.scale = self.motor.action_scaling[self.action]
         if not (self.scale > 0).all():
             raise ValueError("Invalid finger action scales")

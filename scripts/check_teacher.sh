@@ -6,6 +6,7 @@ export TEACHER_SAMPLER=$(realpath -m "${2:?output directory}")
 export RUN_DIR=$TEACHER_SAMPLER/hydra
 ck=$(realpath -e "${1:?teacher checkpoint}")
 n=210
+if [[ ${MOTOR_TEST:-0} == 1 ]];then n=375; fi
 if [[ ${PROBE_WINDOWS:-0} == 1 ]]; then n=840; fi
 bash scripts/train_minimal_stage.sh teacher "+task.observation.mode.hand_request.command_dim=${PROGRAM_DIM:-195}" checkpoint_path="$ck" task.num_envs="$n" algo.use_ddp=false \
     algo.tracking_prior=true algo.gru_reads_mode=true 'algo.condition_keys=[longterm,mode]' \

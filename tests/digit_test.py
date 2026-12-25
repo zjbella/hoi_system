@@ -46,3 +46,22 @@ assert torch.count_nonzero(r.grad[0]) == 12
 print(
     "PASS remapped indices, target independent of action, actuator inverse, mirrored/reset loss masks."
 )
+
+# Positional targets for a second matched teacher-only intervention.
+from _digit_target import ARMS
+
+all_names = [*ARMS, *DIGITS, "waist"]
+motor.joint_names = all_names
+motor.action_scaling = torch.full((len(all_names),), 0.45)
+motor.default_joint_pos = torch.randn(n, len(all_names))
+env.action_spec = torch.empty(n, len(all_names))
+env.command_manager.motion.joint_names = all_names[::-1]
+env.command_manager.motion.joint_pos = torch.randn(10, len(all_names))
+for subset, count in [("arms", 14), ("digits", 12), ("all", 26)]:
+    t = DigitTarget(env, subset)
+    assert len(t.action) == count
+    generated = t(env.action_spec)
+    value = motor.default_joint_pos[:, t.action] + t.scale * generated
+    torch.testing.assert_close(
+        value, env.command_manager.motion.joint_pos[2 : 2 + n, t.ref]
+    )

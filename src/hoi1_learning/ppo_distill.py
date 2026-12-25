@@ -102,6 +102,7 @@ class PPODistillConfig:
     symaug: bool = False
     teacher_symmetry_coef: float = 0.0
     digit_posture_coef: float = 0.0
+    posture_scope: str = "digits"
     muon: bool = False
     compile: bool = False
     use_ddp: bool = True
@@ -155,6 +156,8 @@ class PPODistillConfig:
         if self.teacher_symmetry_coef < 0 or (self.teacher_symmetry_coef and
                                               (not self.symaug or self.stage != "teacher")):
             raise ValueError("Teacher equivariance requires stage=teacher and symaug")
+        if self.posture_scope not in ("digits", "arms", "all"):
+            raise ValueError("Unknown teacher driving-joint subset")
         if self.digit_posture_coef < 0 or (self.digit_posture_coef and
                 (self.stage != "teacher" or (self.symaug and not self.teacher_symmetry_coef))):
             raise ValueError("Digit supervision uses original teacher samples exclusively")
@@ -603,7 +606,7 @@ class PPODistillPolicy(TensorDictModuleBase):
         policy.hand_stats = getattr(env.command_manager,"hand_request",None)
         if cfg.digit_posture_coef:
             from ._digit_target import DigitTarget
-            policy.digit_target = DigitTarget(env)
+            policy.digit_target = DigitTarget(env, cfg.posture_scope)
             policy.training_keys.append("digit_target")
         if cfg.wrist_teacher_coef or cfg.wrist_teacher_path:
             if (cfg.stage != "student2" or cfg.symaug or not cfg.wrist_teacher_path
@@ -1144,7 +1147,7 @@ class PPODistillPolicy(TensorDictModuleBase):
         return {
             "actor/policy_loss": policy_loss.detach(),
             "actor/wrist_l2": wrist_l2.detach(),
-            **({"actor/digit_posture": digit_loss.detach()} if self.digit_target is not None else {}),
+            **({("actor/digit_posture" if self.cfg.posture_scope == "digits" else f"actor/{self.cfg.posture_scope}_posture"): digit_loss.detach()} if self.digit_target is not None else {}),
             "actor/entropy": entropy.detach(),
             "actor/grad_norm": actor_grad_norm,
             "actor/encoder_grad_norm": encoder_grad_norm,

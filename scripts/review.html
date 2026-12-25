@@ -89,7 +89,7 @@ function chapter(k){
   $("lanes").replaceChildren();
   row.titles.forEach((s,n)=>word($("lanes"),s+"   "+(row.lengths[n]/50).toFixed(2)+" s",""));
   bar.max=String(row.seconds-0.5/item.fps);
-  $("hint").textContent="本条指定时刻 "+row.event.toFixed(2)+" 秒。"+(item.preview?"短片段以接触为时间原点附近的局部建议，须配对查看物理执行。":"可拖动上方滑条定位这一条，也可使用视频内进度条浏览全部回合。");
+  $("hint").textContent="本条指定时刻 "+row.event.toFixed(2)+" 秒。"+(row.event>row.seconds?"该回合在指定时刻前已结束。":"")+(item.swap?"只有第二栏来自策略实测，右两栏只交换手指关节。为看清手部，已隐藏手臂以上的身体。":item.servo?"从左到右为示范、原策略、弱位置反馈、强位置反馈、强反馈加手指引导。干预结果不能作为纯策略成绩。":item.oracle?"从左到右为示范、原策略、叠加示范手指、叠加示范手臂、两者都叠加。干预结果不能作为纯策略成绩。":item.preview?"短片段以接触为时间原点附近的局部建议，须配对查看物理执行。":"可拖动上方滑条定位这一条，也可使用视频内进度条浏览全部回合。");
   try{history.replaceState(null,"","#"+item.id+"/"+(i+1))}catch(e){}
 }
 function seek(dt,pause=true){
@@ -105,8 +105,8 @@ function load(id,k=0){
   menu.value=item.id;list.replaceChildren();$("msg").textContent="";
   $("group").textContent=groups[item.group]+" · "+clock(item.seconds)+" · "+item.fps+" fps";
   $("title").textContent=item.title;
-  $("type").textContent=item.preview?"运动学预览":"物理回放";
-  $("type").className=item.preview?"generated":"";
+  $("type").textContent=item.swap?"手形互换 · 仅几何":item.oracle?"特权干预 · 物理回放":item.preview?"运动学预览":"物理回放";
+  $("type").className=(item.preview||item.swap||item.oracle)?"generated":"";
   buttons=item.chapters.map((r,j)=>{
     let b=document.createElement("button");b.className="item";
     word(b,pad(j+1),"no");word(b,r.name.replace("sub17_smalltable_","")+"  ·  "+r.seconds.toFixed(1)+" s","title");

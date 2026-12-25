@@ -543,7 +543,11 @@ class hand_request(ObservationV2):
         if self.paired:
             cross = env_ids % 3 == 2
             d = self.pair_donor[h]
-            if hasattr(self, "probe_start"):
+            # A repeated host in a teacher audit still uses its own request.
+            # Environment row numbers identify requests only in actor pools.
+            if hasattr(self, "probe_start") or (
+                self.tracking_only and hasattr(self, "pool_host")
+            ):
                 cross = torch.zeros_like(cross)
                 d = h
             elif hasattr(self, "pool_host"):

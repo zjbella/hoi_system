@@ -34,6 +34,11 @@ NAMES = {
     "teachers": "训练早期 · T100、T200、T400",
     "teachers2": "训练进展 · T400、T800、T1600",
     "teacher_single": "单手跟踪 · 示范与训练变体",
+    "teacher_swap": "Grip Teacher · 示范和实测手形互换",
+    "teacher_swap_final": "新 Teacher · 示范和实测手形互换",
+    "teacher_servo": "Grip Teacher · 腕部位置反馈干预",
+    "teacher_motors": "Grip Teacher · 特权驱动干预",
+    "teacher_motors_final": "新 Teacher · 特权驱动干预",
     "teacher_control": "同预算 Teacher 对照",
     "early_teacher": "历史 Teacher 与 T100",
     "grip_profiles": "单手 · 三种物理设置",
@@ -127,6 +132,9 @@ def info(p, verify=False):
         "chapters": rows,
         "group": g,
         "fps": fps,
+        "swap": stem.startswith("teacher_swap"),
+        "oracle": stem.startswith(("teacher_motors", "teacher_servo")),
+        "servo": stem.startswith("teacher_servo"),
         "preview": is_open,
     }
 

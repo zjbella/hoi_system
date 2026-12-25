@@ -62,6 +62,13 @@ def main(cfg: TrainConfig):
         req.pool_host = r.repeat_interleave(len(PROBES))
         req.probe_start = offsets.flatten()
         print("Restart diagnostic", PROBES, "NOT a native full-start score", flush=True)
+    intervention = os.getenv("MOTOR_TEST") == "1"
+    if intervention:
+        from motor_probe import CONDITIONS, Intervention, choose
+
+        assert not window_test
+        req.pool_host = choose(req)
+        print("PRIVILEGED CONTROL PROBE", CONDITIONS, flush=True)
     req.pool_offset = 0
     assert len(req.pool_host) == env.num_envs
     out = Path(os.environ["TEACHER_SAMPLER"])
@@ -82,6 +89,10 @@ def main(cfg: TrainConfig):
         dest = c.goal_target.object_pos_w.clone()
         q = c.goal_target.object_quat_w.clone()
         host = req.host.clone()
+        if intervention:
+            motor = Intervention(
+                env.base_env, req, host, float(os.getenv("MOTOR_GAIN", "0.60"))
+            )
         limit = env.base_env.max_episode_length.flatten().clone()
         n = env.num_envs
         done = torch.zeros(n, device=start.device, dtype=torch.bool)
@@ -145,7 +156,8 @@ def main(cfg: TrainConfig):
                         [s.data.contact_pos_w[:, 0, 0] for s in req.sensors], 1
                     )
                     patch = quat_rotate_inverse(
-                        c.obj_quat_w[:, None].expand(-1, 12, -1), xyz - c.obj_pos_w[:, None]
+                        c.obj_quat_w[:, None].expand(-1, 12, -1),
+                        xyz - c.obj_pos_w[:, None],
                     )
                 record.append(c, origin, f.flatten(1), patch)
             present = ((f > 1) & expected).any(-1)
@@ -180,7 +192,10 @@ def main(cfg: TrainConfig):
             flush=True,
         )
         for step in range(max(int(limit.max()), cfg.task.max_episode_length)):
-            tr, td = env.step_and_maybe_reset(actor(td))
+            action = actor(td)
+            if intervention:
+                action = motor.apply(action, step)
+            tr, td = env.step_and_maybe_reset(action)
             ended = tr["next", "done"].flatten() & ~done
             stats = tr["next", "stats"]
             timeout |= (
@@ -220,6 +235,9 @@ def main(cfg: TrainConfig):
                 for key, mask in cohorts.items()
                 if key in ("one_hand", "two_hands")
             }
+        if intervention:
+            lane = torch.arange(n, device=req.device) % len(CONDITIONS)
+            cohorts = {name: lane == i for i, name in enumerate(CONDITIONS)}
         for name, mask in cohorts.items():
             report[name] = {
                 "n": int(mask.sum()),

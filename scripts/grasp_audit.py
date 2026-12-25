@@ -108,14 +108,22 @@ def load():
     jids = [model.joint(k).qposadr[0] for k in cfg["joint_names"]]
     bids = [model.body(k).id for k in NAMES]
 
-    def fk(states):
+    wrists = [model.body(side + "_wrist_yaw_link").id for side in ("left", "right")]
+
+    def fk(states, with_wrist=False):
+        if with_wrist:
+            origin = np.empty((len(states), 2, 3), "f")
+            frame = np.empty((len(states), 2, 3, 3), "f")
         pts = np.empty((len(states), len(bids), 3), "f")
         for i, v in enumerate(states):
             data.qpos[:7] = v[:7]
             data.qpos[jids] = v[7:60]
             mj.mj_kinematics(model, data)
             pts[i] = data.xpos[bids]
-        return pts
+            if with_wrist:
+                origin[i] = data.xpos[wrists]
+                frame[i] = data.xmat[wrists].reshape(2, 3, 3)
+        return (pts, origin, frame) if with_wrist else pts
 
     landmarks = raw["body_pos_w"][:, ids]
     sample = np.arange(0, len(ref), 47)
