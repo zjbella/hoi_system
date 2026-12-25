@@ -12,3 +12,6 @@ fi
 if [[ ! -s $d/refreshed/response_flow.pt ]];then
   python scripts/effect_flow.py "$d/refreshed" "$d/factor" "$d/support" "$d/fresh" --actor "$actor" --target request
 fi
+if [[ ! -s $d/refreshed/support_estimate.pt ]];then
+  python scripts/support_estimate.py "$d" --actor "$actor"
+fi

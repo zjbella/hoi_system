@@ -199,6 +199,14 @@ def main():
         args.seed,
         repair=args.repair,
     )
+    support = args.directory / "support_estimate.pt"
+    if support.is_file():
+        from support_estimate import annotate, digest
+
+        calibration = load(support)
+        if digest(args.directory / "effects.pt") != calibration["selector"]:
+            raise ValueError("Re-fit support estimates on this selector")
+        annotate(out, calibration)
     args.output.mkdir(parents=True, exist_ok=True)
     np.savez(args.output / "pool.npz", **out)
     print(

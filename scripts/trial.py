@@ -31,18 +31,20 @@ def external(z, seed, variant):
     if variant == "transfer":
         gs = goals(z, (0.54, 0.60, 60.0))
         ratios = [1.0, 1.30]
-    elif variant == "coverage":
-        # Confirmatory study. No donor is needed to be eligible. Vary direction,
-        # height, yaw and distance continuously, at nominal and heavier load.
+    elif variant in ("coverage", "curriculum"):
+        # Shared task definition, independent seeds and disjoint source families.
+        # The physical refresh samples a continuum of payloads and heights.
+        # The reserved evaluation uses nominal and a fixed heavier load.
+        refresh = variant == "curriculum"
         base = z["object_pos_w"]
         forward = base - z["root_pos_w"]
         forward[:, 2] = 0.0
         forward /= np.linalg.norm(forward, axis=1, keepdims=True).clip(0.001)
         R = Rotation.from_euler("z", rng.uniform(-35, 35, (n, 1)), degrees=True)
         direction = R.apply(forward)
-        move = base + direction * rng.uniform(0.30, 0.62, (n, 1))
+        move = base + direction * rng.uniform(0.25 if refresh else 0.30, 0.62, (n, 1))
         lift = base + direction * rng.uniform(0.04, 0.16, (n, 1))
-        lift[:, 2] += rng.uniform(0.25, 0.60, n)
+        lift[:, 2] += rng.uniform(0.18 if refresh else 0.25, 0.60, n)
         turn = base + direction * rng.uniform(0.19, 0.36, (n, 1))
         angles = rng.uniform(25, 65, n) * rng.choice([-1, 1], n)
         quat = z["object_quat_w"]
@@ -71,6 +73,10 @@ def external(z, seed, variant):
         dict({key: v[h] for key, v in z.items()}, goal_pos_w=goal, goal_quat_w=quat)
     )
     mass = np.asarray(ratios, "f")[a]
+    if variant == "curriculum":
+        # Pair the goal across one lighter and one heavier trial per start.
+        conditions = np.column_stack((rng.uniform(0.65, 1, n), rng.uniform(1, 1.60, n)))
+        mass = conditions[h, a].astype("f")
     clock = np.full(len(h), 165, np.int64)
     return h, j, goal, quat, c, mass, clock
 

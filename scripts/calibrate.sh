@@ -78,7 +78,11 @@ for model in effects blind score; do
 done
 logstage 'fit response and command flows'
 if [[ $action == feedback ]];then
- if [[ ! -s $d/fresh/pool.npz ]];then python scripts/fresh.py "$d/fresh" "$d/model" "$d/factor";fi
+ if [[ ! -s $d/fresh/pool.npz ]];then
+   variant=curriculum
+   if [[ "$actor" == wrist ]];then variant=oblique;fi
+   python scripts/fresh.py "$d/fresh" "$d/model" "$d/factor" --variant "$variant"
+ fi
  play_group fresh "${cards[0]}" '' 1
  if [[ ! -s $d/replay/feedback.npz ]];then
   python scripts/accept.py "$d/fresh" "$d/replay" --actor "$actor"

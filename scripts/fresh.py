@@ -10,14 +10,14 @@ from generate import load, physical_set, posterior
 from trial import external
 
 
-def prepare(d, model, source, seed=712, k=8):
+def prepare(d, model, source, seed=712, k=8, variant="curriculum"):
     if (d / "pool.npz").exists():
         raise FileExistsError(d)
     p = np.load(source / "pool.npz")
     host = np.unique(p["host"][p["split"] == 0])
     assert (host // 5 % 5 > 1).all()
     z = initial(host)
-    h, j, g, q, c, mass, clock = external(z, seed, "oblique")
+    h, j, g, q, c, mass, clock = external(z, seed, variant)
     flow = load(model / "response_flow.pt")
     head = load(model / "effects.pt")
     assert flow["actor"] == head["actor"] and flow["profile"] == head["profile"]
@@ -42,6 +42,7 @@ def prepare(d, model, source, seed=712, k=8):
     assert len(lane) <= 8192
     d.mkdir(exist_ok=True, parents=True)
     np.savez(d / "pool.npz", **samples)
+    (d / "collection.txt").write_text(f"{variant} seed={seed} k={k} rows={len(lane)}\n")
     print(
         "Fresh train-only proposals",
         len(lane),
@@ -55,6 +56,7 @@ if __name__ == "__main__":
     a.add_argument("directory", type=Path)
     a.add_argument("model", type=Path)
     a.add_argument("source", type=Path)
+    a.add_argument("--variant", choices=("oblique", "curriculum"), default="curriculum")
     args = a.parse_args()
     torch.set_num_threads(3)
-    prepare(args.directory, args.model, args.source)
+    prepare(args.directory, args.model, args.source, variant=args.variant)
