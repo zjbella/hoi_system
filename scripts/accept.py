@@ -23,7 +23,7 @@ def accepted(p, y):
         & (p["miss"] <= 0.06)
         & (p["penetration"] <= 0.035)
     )
-    useful = y["joint"] | y["partial"] | y["height_only"]
+    useful = y["joint"] | y["partial"] | y.get("supported_lift", y["height_only"])
     good = ok & useful
     if "lost_lift" in y:
         good &= ~y["lost_lift"]

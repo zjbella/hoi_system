@@ -28,6 +28,7 @@ EVENTS = (
     "early_both",
 )
 RELIABILITY = EVENTS + ("first_joint", "end_stable", "retained_lift", "lost_lift")
+SUPPORT = RELIABILITY + ("supported_lift", "end_supported", "tipped", "dropped")
 HORIZONS = (15, 30, 50)
 # xyz displacement / rotation vector / minimum vertex clearance / joint load fraction
 SCALE = np.array([0.25, 0.25, 0.25, 0.55, 0.55, 0.55, 0.30, 1.0], "f")
@@ -123,7 +124,11 @@ def physical(y):
 
 def event_matrix(y, labels=None):
     if labels is None:
-        labels = RELIABILITY if "lost_lift" in y else EVENTS
+        labels = (
+            SUPPORT
+            if "supported_lift" in y
+            else (RELIABILITY if "lost_lift" in y else EVENTS)
+        )
     return columns(*(y[k] for k in labels))
 
 
@@ -132,6 +137,9 @@ def utility(s):
     weights = [0.12, 0.12, 1.0, 0.30, 0.60, 0.45, 0.10, -0.9, 0.18, -0.04]
     if s.shape[-1] == len(RELIABILITY):
         weights.extend([0.3, 0.45, 0.50, -1.20])
+    elif s.shape[-1] == len(SUPPORT):
+        # The strict and relaxed predicates are correlated. Split the weight.
+        weights.extend([0.3, 0.45, 0.25, -0.5, 0.32, 0.48, -0.35, -0.35])
     return s @ np.asarray(weights, dtype="f")
 
 
@@ -174,24 +182,40 @@ def net(size, output=D):
     )
 
 
-def pack(p, y, blind=False, labels=EVENTS):
+def reframe_effects(e, b):
+    """Transform translations and rotation logs into right-handed scorer axes.
+
+    The two scalar channels (height, load) are invariant. This transformation is
+    essential because equal inputs from different sides of a symmetric table
+    otherwise have contradictory supervised displacement targets.
+    """
+    out = e.copy()
+    out[..., :6] = rotate(e[..., :6], b).reshape(*e.shape[:-1], 6)
+    return out
+
+
+def pack(p, y, blind=False, labels=EVENTS, canonical=True):
     audit(p, y)
     ix = group_ids(p)
     e, mask = physical(y)
+    if canonical:
+        e = reframe_effects(e, axes(p["task"]))
     x = observations(p, blind=blind, dim=int(y["command_dim"]))
     posture = p["task"][:, :53]
     return [a[ix] for a in (x, posture, event_matrix(y, labels), e, mask, p["split"])]
 
 
-def fit(pairs, kind="effects", seeds=(3, 17, 38), epochs=110):
+def fit(pairs, kind="effects", seeds=(3, 17, 38), epochs=110, canonical=True):
     """Prediction loss + within-task listwise likelihood. Validation decides the stopping epoch."""
     profile = {str(y["physics"]) for _, y in pairs}
     dim = {int(y["command_dim"]) for _, y in pairs}
     actor = {str(y["checkpoint"]) for _, y in pairs}
     assert len(profile) == len(dim) == len(actor) == 1
     labels = RELIABILITY if all("lost_lift" in y for _, y in pairs) else EVENTS
+    if all("supported_lift" in y for _, y in pairs):
+        labels = SUPPORT
     width = len(labels)
-    data = [pack(p, y, kind == "blind", labels) for p, y in pairs]
+    data = [pack(p, y, kind == "blind", labels, canonical) for p, y in pairs]
     x, j, s, e, m, v = [torch.from_numpy(np.concatenate(t)) for t in zip(*data)]
     assert (v == v[:, :1]).all()
     fit, valid = v[:, 0] == 0, v[:, 0] == 1
@@ -256,6 +280,7 @@ def fit(pairs, kind="effects", seeds=(3, 17, 38), epochs=110):
     return {
         "kind": kind,
         "events": labels,
+        "canonical_axes": canonical,
         "actor": actor.pop(),
         "profile": profile.pop(),
         "dim": dim.pop(),
@@ -285,10 +310,13 @@ def infer(p, ck):
     z = torch.stack(pred)
     event = z[..., :width].sigmoid().numpy()
     e = z[..., width:].unflatten(-1, (len(HORIZONS), E)).numpy() * SCALE
+    e = e.mean(0)
+    if ck.get("canonical_axes", False):
+        e = reframe_effects(e, axes(p["task"]).transpose(0, 2, 1))
     score = utility(event)
     return {
         "events": event.mean(0),
-        "effects": e.mean(0),
+        "effects": e,
         "utility": score.mean(0),
         "uncertainty": score.std(0),
     }
@@ -329,6 +357,12 @@ METRICS = (
     "stable",
     "end_stable",
     "retained_lift",
+    "supported_lift",
+    "end_supported",
+    "end_high",
+    "dropped",
+    "tipped",
+    "yaw_miss",
     "lost_lift",
     "clean_hold",
     "carry",

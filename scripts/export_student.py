@@ -174,6 +174,16 @@ class Audit:
         self.diff = []
 
     def check(self, td, c, r, actor):
+        # Isolate graph parity from tensor-core rounding. The simulator takes
+        # its action *after* this function restores the normal matmul mode.
+        old = torch.get_float32_matmul_precision()
+        try:
+            torch.set_float32_matmul_precision("highest")
+            self._check(td, c, r, actor)
+        finally:
+            torch.set_float32_matmul_precision(old)
+
+    def _check(self, td, c, r, actor):
         g = c.goal_target
         root = torch.cat((c.robot_anchor_pos_w, c.robot_anchor_quat_w), 1)
         start = torch.cat((g.object_initial_pos_w, g.object_initial_quat_w), 1)

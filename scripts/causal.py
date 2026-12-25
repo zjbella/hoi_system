@@ -33,6 +33,12 @@ METRICS = (
     "partial",
     "height_only",
     "retained_lift",
+    "supported_lift",
+    "end_supported",
+    "end_high",
+    "dropped",
+    "tipped",
+    "yaw_miss",
     "lost_lift",
     "fall",
 )

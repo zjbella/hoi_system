@@ -31,7 +31,7 @@ def quarter(task):
     """Choose the nearest quarter turn. Return the canonical axes in object coordinates."""
     b = axes(task)
     k = np.rint(np.arctan2(b[:, 1, 0], b[:, 0, 0]) / (np.pi / 2))
-    return Rotation.from_euler("z", k * np.pi / 2).as_matrix().astype("f")
+    return Rotation.from_euler("z", k[:, None] * np.pi / 2).as_matrix().astype("f")
 
 
 def matrix(q):
@@ -165,7 +165,7 @@ def accepted_requests(p, y, _, condition="full"):
     if "donor" in p:
         eligible &= p["lane"] >= 2
     eligible &= (p["miss"] <= 0.060) & (p["penetration"] <= 0.035)
-    eligible &= y["joint"] | y["partial"] | y["height_only"]
+    eligible &= y["joint"] | y["partial"] | y.get("supported_lift", y["height_only"])
     if "lost_lift" in y:
         eligible &= ~y["lost_lift"]
     ix = np.flatnonzero(eligible)

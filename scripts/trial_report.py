@@ -26,6 +26,14 @@ FIELDS = (
     "stable",
     "end_stable",
     "stable_loaded",
+    "retained_lift",
+    "lost_lift",
+    "supported_lift",
+    "end_supported",
+    "end_high",
+    "dropped",
+    "tipped",
+    "yaw_miss",
     "partial",
     "height_only",
     "slide",
@@ -116,7 +124,9 @@ def tables(p, y, a):
             n = int(sub.sum())
             stat = {"cases": n, "rows": {}}
             for key, pick in sel.items():
-                stat["rows"][key] = {m: float(y[m][pick[sub]].mean()) for m in FIELDS}
+                stat["rows"][key] = {
+                    m: float(y[m][pick[sub]].mean()) for m in FIELDS if m in y
+                }
             stat["ceiling"] = {}
             for j, m in enumerate(a["methods"]):
                 k = ids.shape[1] // len(a["methods"])
@@ -205,7 +215,7 @@ def save(d, actor):
                 for key, row in z["rows"].items():
                     writer.writerow(
                         [split, label, key, z["cases"]]
-                        + [round(row[c], 6) for c in FIELDS]
+                        + [round(row[c], 6) if c in row else "" for c in FIELDS]
                     )
     print_table(s)
 

@@ -43,7 +43,7 @@ surface = np.load(obj / "surface.npy")
 cent = surface[cKDTree(surface).query(mean)[1]]
 # Rotate the same hand and shoulder together. Never swap left and right under yaw.
 rot = (
-    Rotation.from_euler("z", [0, 90, 180, 270], degrees=True)
+    Rotation.from_euler("z", [[0], [90], [180], [270]], degrees=True)
     .as_matrix()
     .transpose(0, 2, 1)
 )

@@ -77,6 +77,33 @@ def check():
     )
     assert data["retained_lift"].tolist() == [1, 0, 0, 0, 0, 0, 0]
     assert data["lost_lift"].tolist() == [0, 0, 0, 0, 0, 1, 0]
+    # Same height with 180 degree yaw: wrong labelled object orientation,
+    # no drop and no tip. Losing two contact samples is tolerable, three is not.
+    spun = poses.clone()
+    spun[40:, 0, 3:] = torch.tensor([0.0, 0.0, 0.0, 1.0])
+    for nmiss in (0, 2, 3):
+        intermittent = both.clone()
+        if nmiss:
+            intermittent[-nmiss:, 0] = False
+        v2 = physical_metrics(
+            start,
+            goal,
+            torch.cat((spun, torch.zeros(T, n, 3)), -1),
+            live,
+            event,
+            event,
+            intermittent,
+            fall,
+            torch.arange(T)[:, None] - 10,
+            torch.ones(n),
+            vertices,
+        )
+        assert v2["end_supported"][0] == (nmiss <= 2)
+        assert v2["supported_lift"][0] and v2["end_high"][0]
+        assert v2["yaw_miss"][0] and v2["lost_lift_v1"][0]
+        assert not v2["lost_lift"][0] and not v2["retained_lift"][0]
+        assert not v2["tipped"][0] and v2["tipped"][2]
+        assert not v2["end_supported"][5]
     dropped = poses.clone()
     dropped[55:, 0] = start[0]
     later = physical_metrics(

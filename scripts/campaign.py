@@ -95,7 +95,9 @@ def factorial(out, model, seed, mini=False, transfer=False):
     if transfer:
         rng = np.random.default_rng(seed)
         z["object_pos_w"][:, :2] += rng.uniform(-0.06, 0.06, (len(host), 2))
-        yaw = Rotation.from_euler("z", rng.uniform(-12, 12, len(host)), degrees=True)
+        yaw = Rotation.from_euler(
+            "z", rng.uniform(-12, 12, (len(host), 1)), degrees=True
+        )
         z["object_quat_w"] = (
             (yaw * Rotation.from_quat(z["object_quat_w"][:, [1, 2, 3, 0]]))
             .as_quat()[:, [3, 0, 1, 2]]

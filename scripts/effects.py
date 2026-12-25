@@ -185,14 +185,40 @@ def physical_metrics(
         contact & on & (bottom >= 0.70 * dst_bottom), 10
     ).any(0)
     retained = lifted & last(streak(contact & raise_ok, 10)) & ~fall
-    # Distinguish a small tracking miss from a clear final loss of the load.
-    lost = achieved_height & (
-        (last(bottom) < 0.40 * dst_bottom) | (last(err) > 1.0) | fall
-    )
+    # A table can be held up but facing away from the desired yaw. A large
+    # SO(3) error by itself does not imply that the load was dropped or tipped.
+    # Physical support is measured separately from the original pose metrics.
+    up = pose.new_tensor([0.0, 0.0, 1.0])
+    normal_now = rotate(pose[..., 3:7], up.expand_as(pose[..., 4:7]))
+    normal_wanted = rotate(goal[:, 3:7], up.expand_as(goal[:, 4:7]))
+    tilt = (normal_now * normal_wanted).sum(-1).clamp(-1, 1).acos()
+    end_tilt = last(tilt)
+    # Require geometrically continuous support over 200 ms, allowing two
+    # missing force ticks for transient digit rolling. Report strict 10/10 too.
+    held_pose = streak(contact & (bottom >= 0.70 * dst_bottom) & (tilt < 0.70), 10)
+    summed = torch.nn.functional.pad(on.int().cumsum(0), (0, 0, 1, 0))
+    force_count = torch.nn.functional.pad(summed[10:] - summed[:-10], (0, 0, 9, 0))[
+        : len(on)
+    ]
+    supported = held_pose & (force_count >= 8)
+    sustained_support = lifted & supported.any(0)
+    tipped = end_tilt > 1.0
+    low_end = last(bottom) < 0.40 * dst_bottom
+    lost = (achieved_height | sustained_support) & (low_end | tipped | fall)
     out = {
         "end_clearance": last(bottom),
+        "end_tilt": end_tilt,
+        "goal_clearance": dst_bottom,
+        "height_task": lifted,
+        "supported_lift": sustained_support & ~fall,
+        "end_supported": lifted & last(supported) & ~fall,
+        "end_high": lifted & last(held_pose) & ~fall,
+        "dropped": (achieved_height | sustained_support) & low_end,
+        "tipped": tipped,
+        "yaw_miss": (end_tilt < 0.70) & (last(err) > 1.0),
         "retained_lift": retained,
         "lost_lift": lost,
+        "lost_lift_v1": achieved_height & (low_end | (last(err) > 1.0) | fall),
         "precontact_motion": pre_motion,
         "prior_loaded": prior_wrong,
         "clean_contact": clean,

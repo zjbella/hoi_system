@@ -26,7 +26,7 @@ def external(z, seed, variant):
     n = len(z["joint_pos"])
     z["object_pos_w"][:, :2] += rng.uniform(-0.06, 0.06, (n, 2))
     m = Rotation.from_quat(z["object_quat_w"][:, [1, 2, 3, 0]])
-    yaw = Rotation.from_euler("z", rng.uniform(-12, 12, n), degrees=True)
+    yaw = Rotation.from_euler("z", rng.uniform(-12, 12, (n, 1)), degrees=True)
     z["object_quat_w"] = (yaw * m).as_quat()[:, [3, 0, 1, 2]].astype("f")
     if variant == "transfer":
         gs = goals(z, (0.54, 0.60, 60.0))
@@ -35,7 +35,7 @@ def external(z, seed, variant):
         gs = goals(z, (0.41, 0.35, -40.0))
         # Change the effect direction too. The command still uses the initial object frame.
         ang = rng.uniform(18, 45, n) * rng.choice([-1, 1], n)
-        R = Rotation.from_euler("z", ang, degrees=True)
+        R = Rotation.from_euler("z", ang[:, None], degrees=True)
         base = z["object_pos_w"]
         gs = [((base + R.apply(g - base)).astype("f"), q) for g, q in gs]
         ratios = [1.0, 0.85]
