@@ -6,7 +6,8 @@ stage=${1:?Usage: train_minimal_stage.sh teacher|student1|student2|student3 [che
 shift
 run_dir=${RUN_DIR:-$root/outputs/contact_precision/$stage}
 checkpoint=()
-extra=()                                        
+physics=${HOI_PHYSICS:-legacy}
+extra=("+task.objects.object.physics=$physics" "+task.command.physics=$physics")
 case "$stage" in
   teacher)
     algo=hoi.ppo_distill

@@ -41,7 +41,7 @@ def mesh_corners(path="data/objects/smalltable/smalltable.obj"):
     return np.asarray(
         [
             [float(v) for v in line.split()[1:4]]
-            for line in Path(path).read_text().splitlines()
+            for line in (Path(__file__).resolve().parents[1] / path).read_text().splitlines()
             if line.startswith("v ")
         ],
         dtype=np.float32,

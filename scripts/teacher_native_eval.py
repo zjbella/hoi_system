@@ -90,7 +90,7 @@ def main(cfg: TrainConfig):
             if os.getenv("RECORD") == "test":
                 ids = ids[
                     torch.as_tensor(
-                        np.load("outputs/reference_pairs.npz")["held"],
+                        np.load(Path(__file__).resolve().parents[1] / "outputs/reference_pairs.npz")["held"],
                         device=host.device,
                     )
                 ]

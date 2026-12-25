@@ -1,6 +1,7 @@
 outputs/
 data
-assets
+/assets/
+/src/assets
 __pycache__/
 *.pyc
 *.log

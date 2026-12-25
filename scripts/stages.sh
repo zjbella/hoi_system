@@ -41,9 +41,17 @@ for stage in teacher student1 student2 student3; do
   esac
   frames=${FRAMES:-$frames}
   if [[ $stage != student3 ]];then
+    if [[ ${HOI_PHYSICS:-legacy} == weave ]];then
+      args+=(task.reward.object.object_position_error_exp.weight=2.0 task.reward.object.object_position_error_exp.std=0.2
+             task.reward.object.object_orientation_error_exp.weight=2.0 task.reward.object.object_orientation_error_exp.std=0.35)
+    fi
     args+=('~task.reward.object.generated_state_tracking' '~task.reward.object.contact_reward'
            '~task.reward.object.motion_hand_obj_relative_pos_error_exp' '~task.reward.object.goal_success_bonus')
   else
+    if [[ ${TRAIN_REPLAY:-off} != off && ! -s $TRAIN_REPLAY/feedback.npz ]];then
+      echo "No accepted physical requests collected yet. Training on the non-replay mixture."
+      export TRAIN_REPLAY=off
+    fi
     args+=('~task.reward.goal.goal_success_bonus' '~task.reward.goal.goal_root_position_error_exp'
            '~task.reward.goal.goal_root_orientation_error_exp' '~task.reward.regularization.smp_guidance_reward')
   fi

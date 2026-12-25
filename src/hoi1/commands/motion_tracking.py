@@ -32,6 +32,7 @@ class HoiCommands(CommandV2):
         future_offsets: list[int],
         rsi: bool,
         object_name: str = "object",
+        physics: str = "legacy",
         symmetry_augmentation: bool = False,
         object_up_axis: str = "y_up",
         horizon_multiplier: float = 1.0,
@@ -39,6 +40,7 @@ class HoiCommands(CommandV2):
         # time_remaining obs use the max length ,so it should keep the same
     ) -> None:
         super().__init__()
+        self.physics = physics
         self.motion_path = motion_path
         self.anchor_body_name = anchor_body_name
         self.body_names_expr = body_names
@@ -57,7 +59,8 @@ class HoiCommands(CommandV2):
         self.object = self.env.scene.entities.get(self.object_name, None)
         # isaac sets mass with CPU tensor
         if self.object is not None and self.env.backend == "isaac":
-            self.object.root_physx_view.set_masses(torch.full((self.num_envs,), 0.2), torch.arange(self.num_envs))
+            from ..mass_profile import configure
+            configure(self.object.root_physx_view, self.physics)
 
         self.motion = MotionLoader(
             self.motion_path,
