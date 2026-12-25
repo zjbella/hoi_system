@@ -95,7 +95,7 @@ def arrival(actual, reference, onsets, step):
     return (gate * precision.mean(-1)).sum(-1) / gate.sum(-1).clamp_min(1)
 
 
-def loaded_surface(target, labels, forces, patch, boxes):
+def loaded_surface(target, labels, forces, patch, boxes, *, audit=False):
     """Score table-filtered patches only. Object frame, N x 2 x 6 x 3.
 
     Weave supplies link origins, not measured contact points. The closest face
@@ -131,4 +131,7 @@ def loaded_surface(target, labels, forces, patch, boxes):
     coverage = qualified.sum(-1) / labels.sum(-1).clamp_min(1)
     # Individual loaded links give partial credit. No force, no contact credit.
     score = torch.where(want.any((-1, -2)), 0.35 * coverage + 0.65 * closure, coverage)
-    return score.sum(-1) / labels.any(-1).sum(-1).clamp_min(1)
+    value = score.sum(-1) / labels.any(-1).sum(-1).clamp_min(1)
+    if audit:
+        return value, valid, want.any((-1, -2)), closure > 0
+    return value

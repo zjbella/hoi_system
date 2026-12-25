@@ -11,7 +11,8 @@ import numpy as np
 def checks(folder):
     with (folder / "phase.csv").open() as f:
         rows = list(csv.DictReader(f))
-    grip = {int(x["host"]): x for x in csv.DictReader((folder / "grip.csv").open())}
+    with (folder / "surface.csv").open() as f:
+        grip = {int(x["id"]): x for x in csv.DictReader(f)}
     assert len(rows) == len(grip) == 210
     summary = json.loads((folder / "phase.json").read_text())["all"]
     assert all(summary[k] == 0 for k in ("phase_bad", "id_bad", "labels_bad"))
@@ -33,7 +34,7 @@ def checks(folder):
     single = [
         x
         for x in validation
-        if x["cue"] != "3" and int(grip[int(x["id"])]["demo_pinch"]) >= 3
+        if x["cue"] != "3" and int(grip[int(x["id"])]["ref_opposition"]) >= 3
     ]
     dual = [x for x in validation if x["cue"] == "3"]
     assert len(validation) == 45 and single and dual
@@ -46,10 +47,7 @@ def checks(folder):
         full=report(validation, lambda x: int(x["timeout"]), 0.80),
         single_pinch_and_move=report(
             single,
-            lambda x: (
-                int(grip[int(x["id"])]["actor_pinch"]) >= 3
-                and float(x["max_move_m"]) >= 0.20
-            ),
+            lambda x: int(grip[int(x["id"])]["opposed_then_move"]),
             0.50,
         ),
         two_hand_motion=report(

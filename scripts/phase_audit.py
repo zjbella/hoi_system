@@ -3,7 +3,10 @@ Frame 0 is reset. The first transition returns the state and reward of frame 1.
 The independent policy_rollout file is compared by name only, never used as labels.
 """
 
-import argparse, csv, hashlib, json
+import argparse
+import csv
+import hashlib
+import json
 from pathlib import Path
 import numpy as np
 import yaml
@@ -94,20 +97,18 @@ def audit(folder, roll):
             for i, k in enumerate(other["motion_names"])
         }
         assert len(lookup) == len(other["motion_names"])
-        assert (
-            np.array_equal(
-                roll.with_name("meta.yaml").read_bytes(),
-                Path("data/meta.yaml").read_bytes(),
-            )
-            or yaml.safe_load(roll.with_name("meta.yaml").read_text())["body_names"]
-            == meta["body_names"]
-        )
+        other_meta = yaml.safe_load(roll.with_name("meta.yaml").read_text())
+        for key in ("body_names", "joint_names"):
+            assert other_meta[key] == meta[key]
+        assert np.array_equal(other["fps"], raw["fps"])
     rows = []
     for i, name in enumerate(names):
         a, t = off[i : i + 2]
         event = int(pool["event"][i])
         label = raw["contact_label"][a:t][:, fingers] > 0
         h = hands(label)
+        if "onset" in r:
+            assert int(r["onset"][i]) == first(h)
         cue = int(h[event])
         active = pool["active"][i]
         assert cue == active @ [1, 2] and cue != 0
@@ -292,6 +293,13 @@ def audit(folder, roll):
         "all": summary(rows),
         "missing": [v["motion"] for v in rows if v["rollout_row"] == -1],
     }
+    if "mass" in r:
+        for k in ("mass", "inertia", "table_material", "robot_material"):
+            assert np.allclose(r[k], r[k][:1])
+        result["physics"] = {
+            k: r[k][0].tolist()
+            for k in ("mass", "inertia", "table_material", "robot_material")
+        }
     for subset in ("train", "test", "validation", "single", "dual", "never_both"):
         result[subset] = summary(
             [

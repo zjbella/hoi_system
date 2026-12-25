@@ -1,6 +1,7 @@
 """Build a self-contained index of local films. No server, CDNs or remote assets."""
 
 import argparse
+import csv
 import json
 import re
 import subprocess
@@ -31,6 +32,10 @@ GROUPS = [
     "历史权重与原始对照",
 ]
 NAMES = {
+    "link1000": "T1000 · 参考初速和终止帧已对齐",
+    "same_start1000": "T1000 · 旧版零初速和原始时长",
+    "ref_control": "纯 PPO 镜像增强 · 最终权重",
+    "ref_main": "指节姿态和受力面监督 · 最终权重",
     "teachers": "训练早期 · T100、T200、T400",
     "teachers2": "训练进展 · T400、T800、T1600",
     "teacher_single": "单手跟踪 · 示范与训练变体",
@@ -73,6 +78,43 @@ def info(p, verify=False):
     if not re.fullmatch(r"[a-zA-Z0-9_-]+", stem):
         raise ValueError(f"Invalid film name: {stem!r}")
     rows = json.loads(p.with_suffix(".json").read_text())
+    tag = "T1000" if stem == "same_start1000" else stem
+    for parent in ("evidence", "outputs/eval"):
+        audit = p.parent.parent / parent / tag / "phase.csv"
+        if not audit.is_file():
+            continue
+        with audit.open() as f:
+            by_host = {int(r["id"]): r for r in csv.DictReader(f)}
+        for row in rows:
+            m = by_host[row["host"]]
+            assert m["motion"] == row["name"]
+            state = ["无", "左手", "右手", "双手"]
+            row["note"] = (
+                state[int(m["cue"])]
+                + "提示 · "
+                + ("目标前出现双手" if int(m["both_before_goal"]) else "目标前无双手")
+            )
+            row["audit"] = {
+                k: float(m[k])
+                for k in (
+                    "onset",
+                    "first_load",
+                    "load_type",
+                    "max_move_m",
+                    "end_m",
+                    "closest_m",
+                    "goal",
+                    "end",
+                    "end_pose",
+                    "timeout",
+                )
+            }
+            row["audit"]["patch"] = "  ".join(
+                m[s + "_patch_m"]
+                for s in ("L", "R")
+                if int(m[s + "_first"]) == int(m["first_load"])
+            )
+        break
     elapsed = 0
     assert rows and isinstance(rows, list)
     for r in rows:
@@ -150,6 +192,10 @@ def build(directory, verify):
     if not movies:
         raise ValueError("No complete movies found")
     priority = [
+        "ref_main",
+        "ref_control",
+        "link1000",
+        "same_start1000",
         "physics33_external",
         "physics33_transfer",
         "physics33_free",
