@@ -59,4 +59,11 @@ for file in "transfer/${actor}_summary" "oblique/${actor}_summary" "coverage/${a
    "forecast/transfer" "forecast/oblique" "free/summary" "stress/summary" "payload/summary";do
  test -s "$d/$file.json" || { echo "$file.json missing";exit 1; }
 done
+source scripts/env.sh
+for cohort in transfer oblique coverage; do
+  python scripts/contact_sensitivity.py "$d/$cohort" --actor "$actor"
+done
+if [[ $actor != wrist ]];then
+  python scripts/contact_sensitivity.py "$d/matched" --actor "$actor"
+fi
 echo "$(date -Is) physical measurements complete for $actor"

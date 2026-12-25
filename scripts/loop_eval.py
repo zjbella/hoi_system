@@ -159,6 +159,17 @@ def evaluate(cfg: TrainConfig):
 
             assert pool_dim in (33, 195) and policy.cfg.stage == "student2"
             audit = Audit(cfg.checkpoint_path, r.device)
+        driver = None
+        if os.getenv("EXPORTED_ACTOR"):
+            from portable import LiveController
+
+            assert policy.cfg.stage == "student2" and pool_dim in (33, 195)
+            driver = LiveController(
+                os.environ["EXPORTED_ACTOR"], pool, r.device, origin
+            )
+            print(
+                "Driving physics with exported actor and external commands", flush=True
+            )
         print("Student actor future intervention passed", flush=True)
         done = torch.zeros_like(r.host, dtype=torch.bool)
         fall = done.clone()
@@ -289,7 +300,29 @@ def evaluate(cfg: TrainConfig):
                 probe_live(td)
             if audit is not None:
                 audit.check(td, c, r, actor)
-            tr, td = env.step_and_maybe_reset(actor(td))
+            if driver is None:
+                inputs = actor(td)
+            else:
+                # Only measured signals and the external command are passed to the
+                # driver. The framework actor above is for the diagnostic checks.
+                root = torch.cat((c.robot_anchor_pos_w, c.robot_anchor_quat_w), 1)
+                ticks = env.base_env.episode_length_buf
+                if step in (0, 1):
+                    g, mode = driver.commands(root, ticks, td["is_init"])
+                    torch.testing.assert_close(mode, td["mode"], rtol=1e-5, atol=1e-5)
+                    torch.testing.assert_close(g, td["longterm"], rtol=1e-5, atol=1e-5)
+                act, hidden = driver(
+                    td["policy"],
+                    td["extero"],
+                    root,
+                    ticks,
+                    td["adapt_hx"],
+                    td["is_init"],
+                )
+                inputs = td
+                inputs["action"] = act
+                inputs["next", "adapt_hx"] = hidden
+            tr, td = env.step_and_maybe_reset(inputs)
             for name in ("fall_over", "root_height_below"):
                 fall |= (
                     ~done & tr["next", "stats", "termination", name].flatten().bool()
@@ -437,6 +470,7 @@ def evaluate(cfg: TrainConfig):
             host=pool["host"],
             lane=pool["lane"],
             checkpoint=str(cfg.checkpoint_path),
+            applied_actor="torchscript" if driver is not None else "framework",
             physics=c.physics,
             command_dim=int(pool_dim),
         )

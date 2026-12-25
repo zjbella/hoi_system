@@ -20,7 +20,16 @@ case "$stage" in
     if [[ "$stage" == student1 ]]; then 
       algo=hoi.ppo_distill_stu
       extra+=("total_frames=300000000")
-    else algo=hoi.ppo_distill_stu2; 
+    else
+      algo=hoi.ppo_distill_stu2
+      # Only the first transition from the masked Student1 direct branch.
+      # Never initialize or overwrite weights when evaluating or resuming S2.
+      parent=${checkpoint[0]#checkpoint_path=}
+      if [[ -z ${LOOP_EVAL:-} && ${OPEN_CONDITION:-1} == 1 &&
+            "$parent" == */student1/final.pt && " $* " == *" algo.tracking_prior=true "* ]];then
+        "$framework/venv/isaac51/.venv/bin/python" "$root/scripts/open_condition.py" "$parent" "$run_dir/initial.pt"
+        checkpoint=("checkpoint_path=$run_dir/initial.pt")
+      fi
     fi
     ;;
   student3)
