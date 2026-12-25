@@ -61,3 +61,5 @@ python scripts/sample_audit.py outputs/ref_control/teacher
 ```
 
 `outputs/smoke_path` 是 256 环境每阶段 3 次更新的程序测试。`outputs/eval/smoke_aba` 是该短训模型的 306 回合输入一致性检查，不能用来评判控制能力。主线和对照的正式评测分别保存到 `outputs/eval/ref_main` 和 `outputs/eval/ref_control`。模型比较同时改变了策略结构、手部参考和奖励，不能据此单独归因给某一项奖励。
+
+两个正式 Teacher 都完成评测后，后结束的进程核对两侧的初态、目标、质量、惯量和材料，并自动生成 `outputs/eval/ref_pair/paired.csv`、`paired.json` 和三栏视频 `outputs/films/reference_final.mp4`。逐条表保留全部 210 个任务，视频仍按家族顺序显示 42 条 v00。对照和主线的差异包含网络结构与手部信息，不能单独归因于某一奖励。

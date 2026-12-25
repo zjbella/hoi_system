@@ -32,6 +32,7 @@ GROUPS = [
     "历史权重与原始对照",
 ]
 NAMES = {
+    "reference_final": "同起点最终对照 · 示范、纯 PPO、指节与受力面监督",
     "link1000": "T1000 · 参考初速和终止帧已对齐",
     "same_start1000": "T1000 · 旧版零初速和原始时长",
     "ref_control": "纯 PPO 镜像增强 · 最终权重",
