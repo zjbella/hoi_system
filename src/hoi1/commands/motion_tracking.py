@@ -423,7 +423,7 @@ class HoiCommands(CommandV2):
             from ..program import sample
             u=sample(request,self,env_ids)
         self._set_goal_target(env_ids)
-        if transport:
+        if transport and not request.effects_curriculum:
             # Bounded, initially small perturbations preserve the support surface.
             perturb=(torch.rand(n,2,device=self.device)*2-1)*(.12*u)
             self.goal_target.object_pos_w[env_ids,:2]+=perturb
@@ -472,6 +472,9 @@ class HoiCommands(CommandV2):
         root_lin_vel = torch.zeros(n, 3, device=self.device)
         root_ang_vel = torch.zeros(n, 3, device=self.device)
 
+        if transport and request.effects_curriculum:
+            from ..transport import targets
+            obj_pos, obj_quat = targets(request, self, env_ids, anchor_pos, obj_pos, obj_quat, u)
         if hasattr(request, "external"):
             # External reset and goal. No kinematic state or target from the metadata slot survives.
             state = request.external

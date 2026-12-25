@@ -92,6 +92,13 @@ def score(r, pos, touched, active, window, phase, goal):
     err = dist + 0.2 * angle
     progress = torch.where(r.prev >= 0, r.prev - err, 0.0).clamp(-0.05, 0.05)
     r.prev = err.detach()
+    if r.effects_curriculum:
+        from .transport import reward
+
+        return (
+            before * hint
+            + reward(r, touched, active, first, stable, phase, progress, angle, goal)
+        )[:, None]
     return (
         before * hint
         + 5 * first.float()
@@ -103,40 +110,65 @@ def score(r, pos, touched, active, window, phase, goal):
 def install_feedback(r, path):
     """Mount only physically accepted, train-family requests; no held-out actor updates."""
     from pathlib import Path
+
     import numpy as np
 
     d = Path(path)
     pool = np.load(d / "pool.npz")
     feedback = np.load(d / "feedback.npz")
-    mapping = {
-        (int(h), int(l)): i for i, (h, l) in enumerate(zip(pool["host"], pool["lane"]))
-    }
-    rows = np.array(
-        [mapping[int(h), int(l)] for h, l in zip(feedback["host"], feedback["lane"])]
-    )
-    assert (
-        len(rows) > 0
-        and (pool["split"][rows] == 0).all()
-        and (pool["lane"][rows] >= 2).all()
-    )
+    if "row" in feedback:
+        rows = feedback["row"]
+    else:
+        # Compatibility with predeclared support pools with one group per host.
+        mapping = {
+            (int(h), int(l)): i
+            for i, (h, l) in enumerate(zip(pool["host"], pool["lane"]))
+        }
+        assert len(mapping) == len(pool["host"])
+        rows = np.array(
+            [
+                mapping[int(h), int(l)]
+                for h, l in zip(feedback["host"], feedback["lane"])
+            ]
+        )
+    assert len(rows) > 0 and (rows >= 0).all()
+    for key in ("host", "lane"):
+        np.testing.assert_array_equal(feedback[key], pool[key][rows])
+    assert (pool["split"][rows] == 0).all()
+    if "donor" in pool:
+        assert (pool["lane"][rows] >= 2).all()
+    if "feedback_profile" in feedback:
+        assert str(feedback["feedback_profile"]) == r.command_manager.physics
     assert (pool["host"][rows] // 5 % 5 > 1).all()
+    assert pool["active"][rows].all()
+    assert np.isfinite(feedback["weight"]).all() and (feedback["weight"] > 0).all()
 
     def data(name):
         return torch.as_tensor(pool[name][rows], device=r.device)
 
     r.feedback_host = data("host").long()
-    r.feedback_frame = data("frame").long()
+    r.feedback_frame = (
+        data("frame").long() if "frame" in pool else r.eval_goal[r.feedback_host]
+    )
+    r.feedback_goal = data("goal").float()
+    r.feedback_quat = data("quat").float()
+    if "clock" in pool:
+        r.feedback_clock = data("clock").long()
+        assert ((r.feedback_clock >= 45) & (r.feedback_clock <= 330)).all()
+    if "reset_object_pos_w" in pool:
+        r.feedback_pos = data("reset_object_pos_w").float()
+        r.feedback_obj_quat = data("reset_object_quat_w").float()
     r.feedback_weight = torch.as_tensor(feedback["weight"], device=r.device)
     r.feedback_start = len(r.center)
     r.feedback_row = torch.full_like(r.host, -1)
     detail = canonical(data("detail"), data("center"))
-    for key, v in dict(
-        center=data("center"),
-        paths=data("path"),
-        arm_targets=data("arm")[:, :, :1],
-        active=data("active"),
-        program_detail=detail,
-    ).items():
+    for key, v in {
+        "center": data("center"),
+        "paths": data("path"),
+        "arm_targets": data("arm")[:, :, :1],
+        "active": data("active"),
+        "program_detail": detail,
+    }.items():
         setattr(r, key, torch.cat((getattr(r, key), v)))
     print(
         "Loaded physics replay",

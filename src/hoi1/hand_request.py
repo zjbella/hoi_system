@@ -35,6 +35,7 @@ class hand_request(ObservationV2):
         program: bool = False,
         command_dim: int = 195,
         transport: bool = False,
+        effects_curriculum: bool = False,
         sampling: str = "fixed",
         flip_probability: float = 0.0,
         arm_points: bool = False,
@@ -84,6 +85,9 @@ class hand_request(ObservationV2):
         self.command_dim = command_dim
         self.program = program
         self.transport = transport
+        self.effects_curriculum = bool(effects_curriculum and transport and not paired)
+        if effects_curriculum and (not transport or not program):
+            raise ValueError("Physical effect curriculum needs the transport task")
         if program and not (
             arm_points and wrist_only and track_points and not self.rich
         ):
@@ -450,6 +454,17 @@ class hand_request(ObservationV2):
         self.records = {}
         if self.program:
             self.labels += ("loaded", "stable")
+            if self.effects_curriculum:
+                from .transport import initialize
+
+                initialize(self, c)
+                self.labels += (
+                    "first_joint",
+                    "premature",
+                    "early_swap",
+                    "partial",
+                    "free_goal",
+                )
             self.counters = torch.zeros(3, 1 + len(self.labels), device=self.device)
             if not self.paired:
                 # Withhold entire families (including mirrored variants) for the V2 pipeline.
@@ -466,10 +481,27 @@ class hand_request(ObservationV2):
                     torch.arange(self.donors.size(1), device=self.device)
                     < self.count[:, None]
                 )
+                # A single-hand cue is not an interchangeable donor for a
+                # two-hand carry. Keep identity changes within the same count.
+                donor_ok &= self.active[self.donors].sum(-1) == self.active[:total].sum(
+                    -1, keepdim=True
+                )
                 self.donors = self.donors.gather(
                     1, donor_ok.int().argsort(1, descending=True)
                 )
                 self.count = donor_ok.sum(1)
+                if self.sampling == "uniform":
+                    self.uniform_cross = self.count.float() / (1 + self.count)
+                print(
+                    "Allowed starts",
+                    len(c._valid_clip_ids),
+                    "same-count donor pairs",
+                    int(self.count[c._valid_clip_ids].sum()),
+                    flush=True,
+                )
+                if self.transport:
+                    assert (self.count[c._valid_clip_ids] > 0).all()
+                    assert self.active[c._valid_clip_ids].all()
                 if self.transport and os.getenv("TRAIN_REPLAY"):
                     from .program import install_feedback
 
@@ -492,6 +524,10 @@ class hand_request(ObservationV2):
             self.finished[env_ids] = False
             self.acquired[env_ids] = False
             self.prev[env_ids] = -1
+            if self.effects_curriculum:
+                from .transport import reset
+
+                reset(self, env_ids)
         if self.rich:
             self.strict[env_ids] = False
             self.finished[env_ids] = False
@@ -533,6 +569,12 @@ class hand_request(ObservationV2):
                 j >= 0, j + self.feedback_start, self.choice[env_ids]
             )
             self.other[env_ids] = torch.where(j >= 0, h, self.other[env_ids])
+            if hasattr(self, "feedback_clock"):
+                self.transport_clock[env_ids] = torch.where(
+                    j >= 0,
+                    self.feedback_clock[j.clamp_min(0)],
+                    self.transport_clock[env_ids],
+                )
         if hasattr(self, "disabled"):
             self.disabled[env_ids] = False
             self.violated[env_ids] = False
@@ -853,6 +895,18 @@ class hand_request(ObservationV2):
                 [vals, self.acquired[ids, None], (self.finished[ids] & safe)[:, None]],
                 1,
             )
+        if self.effects_curriculum:
+            extra = torch.stack(
+                [
+                    self.acquired[ids] & ~self.switched[ids] & self.joint[ids] & safe,
+                    self.early[ids],
+                    self.switched[ids],
+                    self.partial_success[ids] & safe,
+                    self.free_goal[ids],
+                ],
+                1,
+            )
+            vals = torch.cat([vals, extra.float()], 1)
         bucket = torch.where(self.disabled[ids].any(-1), 2, cross.long())
         self.counters.index_add_(0, bucket, vals)
         if self.paired:

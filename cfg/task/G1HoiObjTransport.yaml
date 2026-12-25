@@ -13,14 +13,15 @@ observation:
       wrist_only: true
       program: true
       transport: true
+      effects_curriculum: true
 reward:
   regularization:
     smp_guidance_reward: {weight: 0.0}
     interaction_smp: {weight: 0.45, path: outputs/body.pt}
   goal:
     hand_execution: {weight: 2.0}
-    goal_object_position_error_exp: {weight: 2., std: 0.30}
-    goal_object_orientation_error_exp: {weight: 1.5, std: 0.50}
+    goal_object_position_error_exp: {weight: 0.9, std: 0.30}
+    goal_object_orientation_error_exp: {weight: 0.5, std: 0.50}
     goal_success_bonus: {weight: 0.0}
     goal_root_position_error_exp: {weight: 0.0}
     goal_root_orientation_error_exp: {weight: 0.0}
