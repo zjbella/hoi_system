@@ -20,6 +20,28 @@ def main(cfg: TrainConfig):
     OmegaConf.resolve(cfg)
     OmegaConf.set_struct(cfg, False)
     cfg.task.randomization = {}
+    if cfg.task.name == "G1HoiObjNew":
+        # The standalone deterministic actor expects tensors, whereas training
+        # uses the lazy materializer on replay. Compute the same features eagerly.
+        for group in ("future", "goal"):
+            for term in cfg.task.observation[group].values():
+                term.functional = False
+        # Only in the fixed evaluation harness. The actor never reads these sensors.
+        cfg.task.observation.mode = dict(
+            hand_request=dict(
+                bank_path="",
+                pair_path="",
+                paired=True,
+                native_only=True,
+                tracking_only=True,
+                track_points=True,
+                arm_points=True,
+                wrist_only=True,
+                program=True,
+                command_dim=33,
+            )
+        )
+        cfg.task.reward.object.hand_execution = dict(weight=1.0)
     cfg.task.observation.mode.hand_request.paired = True
     cfg.task.reward.object.hand_execution.weight = (
         1.0  # tracking_only returns zero but drives synchronous metrics
@@ -50,6 +72,7 @@ def main(cfg: TrainConfig):
         policy.cfg.name == "ppo_symaug" or getattr(policy.cfg, "stage", "") == "teacher"
     ) and cfg.task.name in (
         "G1HoiObjTrackV2",
+        "G1HoiObjNew",
         "G1HoiObjTrackNative",
         "G1HoiObjTrackOpposition",
         "G1HoiObjGrip",
@@ -173,6 +196,9 @@ def main(cfg: TrainConfig):
             "table_material": c.object.root_physx_view.get_material_properties().clone(),
             "robot_material": c.robot.root_physx_view.get_material_properties().clone(),
         }
+
+        if hasattr(req, "source_ids"):
+            initial["source_ids"] = req.source_ids[host]
 
         def measure():
             r = original()

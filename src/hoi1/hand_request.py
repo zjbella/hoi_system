@@ -206,7 +206,9 @@ class hand_request(ObservationV2):
         )
         with np.load(m.motion_path, allow_pickle=False) as raw:
             names = list(raw["motion_names"])
-        assert list(cues) == names and m.num_clips in (len(names), 2 * len(names))
+        if not getattr(c, "raw_sequence", False):
+            assert list(cues) == names
+        assert m.num_clips in (len(names), 2 * len(names))
         n = len(names)
         self.families = [k.rsplit("_v", 1)[0] for k in names]
         self.total = m.num_clips
@@ -214,15 +216,20 @@ class hand_request(ObservationV2):
         self.body = [c.robot.body_names.index(k) for k in self.names]
         fi = [m.body_names.index(k) for k in self.names]
         ids = torch.arange(self.total, device=self.device)
-        self.event = torch.tensor(list(cues.values()), device=self.device)[ids % n]
-        self.active = (
-            (m.contact_label[m.frame_indices(ids, self.event)][:, fi] > 0)
-            .view(-1, 2, 6)
-            .any(-1)
-        )
-        assert self.active.any(-1).all()
-        self.held = (ids % n // 5 % 5) == 0
-        self._calendar(c, fi, ids, self.event)
+        if getattr(c, "raw_sequence", False):
+            from .raw_tracking import matched_schedule
+            assert self.paired
+            matched_schedule(self, c, fi)
+        else:
+            self.event = torch.tensor(list(cues.values()), device=self.device)[ids % n]
+            self.active = (
+                (m.contact_label[m.frame_indices(ids, self.event)][:, fi] > 0)
+                .view(-1, 2, 6)
+                .any(-1)
+            )
+            assert self.active.any(-1).all()
+            self.held = (ids % n // 5 % 5) == 0
+            self._calendar(c, fi, ids, self.event)
         if not self.paired:
             valid = c._valid_clip_ids
             c._valid_clip_ids = valid[(valid % n // 5 % 5) > 1]

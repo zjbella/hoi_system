@@ -32,6 +32,9 @@ GROUPS = [
     "历史权重与原始对照",
 ]
 NAMES = {
+    **{f"final26_{archive}_v0{i}":f"纯跟踪最终权重 · {name}评测 · v0{i}" for archive,name in [("source","原始示范"), ("rollout","物理示范")] for i in range(5)},
+    **{f"onehand26_v0{i}": f"单手 · 原始示范与物理回放 · v0{i}" for i in range(5)},
+    **{f"cycle26_v0{i}": f"双手 · 3BC 物理反馈前后 · v0{i}" for i in range(5)},
     **{
         f"paired2000_v0{i}": f"T2000 · 原始示范与两组 Teacher · 变体 {i + 1}/5"
         for i in range(5)
@@ -170,7 +173,9 @@ def info(p, verify=False):
             raise ValueError(f"Use --verify for {stem}")
         fps = fits[0]
     key = next((k for k in MAIN if stem.endswith("_" + k)), None)
-    if stem.startswith("pilot_") or stem == "wrist_tactile":
+    if stem.startswith("cycle26_"):
+        g = 0
+    elif stem.startswith("pilot_") or stem == "wrist_tactile":
         g = 2
     elif stem.startswith("old_"):
         g = 3
@@ -205,6 +210,8 @@ def build(directory, verify):
     if not movies:
         raise ValueError("No complete movies found")
     priority = [
+        *(f"onehand26_v0{i}" for i in range(5)),
+        *(f"cycle26_v0{i}" for i in range(5)),
         *(f"paired2000_v0{i}" for i in range(5)),
         "paired_current",
         *(f"paired_current_v0{i}" for i in range(1, 5)),
@@ -246,6 +253,11 @@ def build(directory, verify):
         template = template.replace(
             '<span id="count"',
             '<a href="teacher_1226.html" style="color:#64e4c2">进入 12.26 双 Teacher 对照页 ↗</a> <span id="count"',
+        )
+    if (directory / "feedback26.html").is_file():
+        template = template.replace(
+            '<span id="count"',
+            '<a href="feedback26.html">单手与闭环报告 ↗</a><span id="count"',
         )
     output = directory / "index.html"
     output.write_text(template.replace("__LOCAL_MANIFEST__", data), encoding="utf-8")

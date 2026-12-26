@@ -36,12 +36,14 @@ class HoiCommands(CommandV2):
         symmetry_augmentation: bool = False,
         object_up_axis: str = "y_up",
         reference_reset: bool = False,
+        raw_sequence: bool = False,
         horizon_multiplier: float = 1.0,
         # 1.0 for teacher,stu1,stu2 and stu3 ; 
         # time_remaining obs use the max length ,so it should keep the same
     ) -> None:
         super().__init__()
         self.reference_reset = reference_reset
+        self.raw_sequence = raw_sequence
         self.physics = physics
         self.motion_path = motion_path
         self.anchor_body_name = anchor_body_name
@@ -145,6 +147,11 @@ class HoiCommands(CommandV2):
             dtype=torch.long,
             device=self.device,
         )#clip ids that have at least one valid goal frame
+        if self.raw_sequence:
+            # Same family split as the paired Teachers. No contact labels or goal
+            # information enter trajectory sampling or the training horizon.
+            from ..raw_tracking import training_ids
+            self._valid_clip_ids = training_ids(self.motion, self.device)
         if self._valid_clip_ids.numel() == 0:
             raise RuntimeError("Motion dataset has no contact-labelled goal frames")
         self.clip_ids = self._valid_clip_ids[torch.randint(
@@ -157,6 +164,8 @@ class HoiCommands(CommandV2):
         self._set_goal_target()
 
     def _build_valid_frame_cache(self) -> tuple[torch.Tensor, ...]:
+        if self.raw_sequence:
+            return tuple((n - 1).reshape(1).long() for n in self.motion.clip_lengths)
         valid_frames = []
         for clip_id in range(self.motion.num_clips):
             local_ids = torch.arange(self.motion.clip_lengths[clip_id], device=self.device)

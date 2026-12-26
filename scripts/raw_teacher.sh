@@ -1,0 +1,38 @@
+#!/bin/bash
+# Pure PPO full-sequence reference. Do not use its checkpoint to initialize ppo_distill.
+set -eo pipefail
+source "$(dirname "$0")/env.sh"
+tag=${1:?unique run tag}
+root=$PWD
+export GPU_IDS=${CARDS:-${CARD:-0}}
+ranks=$(awk -F, '{print NF}' <<<"$GPU_IDS")
+export RUN_DIR=$PWD/outputs/$tag/teacher WANDB_MODE=offline
+export AA_RUN_STATE_DIR=$RUN_DIR/completion
+N=${NENV:-8192}
+args=()
+if [[ ${ARCHIVE:-source} == rollout ]];then
+  archive=$(realpath -e ../weave24/newrl/data/weave/smalltable_rollout.npz)
+  args+=("task.command.motion_path=$archive")
+elif [[ ${ARCHIVE:-source} != source ]];then exit 2
+fi
+if [[ $ranks == 1 ]];then args+=(algo.use_ddp=false);fi
+if [[ -z ${2:-} && -e $RUN_DIR/wandb/latest-run ]];then echo "Use a fresh tag" >&2; exit 2; fi
+if [[ -n ${2:-} ]]; then
+  export TEACHER_SAMPLER="$root/outputs/eval/$tag" RECORD=all
+  export RUN_DIR="$TEACHER_SAMPLER/hydra"
+  if [[ ${ARCHIVE:-source} == rollout ]];then N=209;else N=210;fi
+  args+=("checkpoint_path=$(realpath -e "$2")")
+fi
+mkdir -p "$RUN_DIR" "$AA_RUN_STATE_DIR"
+git rev-parse HEAD >"$RUN_DIR/code_revision.txt"
+cd "$AA_FRAMEWORK_ROOT"
+"$AA_FRAMEWORK_ROOT/venv/isaac51/.venv/bin/python" scripts/launch_ddp.py "$GPU_IDS" "$root/scripts/train_generator_minimal.py" \
+ task=G1HoiObjNew algo=ppo_symaug 'algo.in_keys=[policy,extero,goal,future]' algo.muon=True algo.entropy_coef=0.0005 discard_unused_obs=false \
+ task.num_envs="$N" eval=false wandb.mode=offline checkpoint_interval=50 upload_interval=200 \
+ ++task.sim.physx.gpu_max_rigid_patch_count=524288 total_frames="$((N*32*ranks*${TEACHER_UPDATES:-3200}))" \
+ "exp_name=raw_$tag" "hydra.run.dir=$RUN_DIR" "${args[@]}"
+if [[ -z ${2:-} ]];then
+ ck=$(python -c 'import yaml,sys;print(yaml.safe_load(open(sys.argv[1]))["run_dir"]+"/checkpoint_final.pt")' "$AA_RUN_STATE_DIR/run_state.yaml")
+ test -s "$ck"
+ ln -sfn "$ck" "$RUN_DIR/final.pt"
+fi
