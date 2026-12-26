@@ -1,11 +1,31 @@
 """Full sequence tracking and common evaluation times, independent of mode banks."""
 
 import json
+import os
 from pathlib import Path
 import numpy as np
 import torch
 
 ROOT = Path(__file__).resolve().parents[2]
+
+
+def family_indices(names):
+    # Family membership is independent of row number. Rollouts can lack variants.
+    families = [
+        str(k).removesuffix("__policy_rollout").rsplit("_v", 1)[0] for k in names
+    ]
+    by_name = {name: i for i, name in enumerate(sorted(set(families)))}
+    return np.array([by_name[k] for k in families], dtype=np.int64)
+
+
+def rollout_families(path):
+    with np.load(path, allow_pickle=False) as f:
+        names = f["motion_names"].astype(str)
+    if len(set(names)) != len(names) or not all(
+        n.endswith("__policy_rollout") for n in names
+    ):
+        raise ValueError("Expected uniquely named policy rollouts")
+    return family_indices(names)
 
 
 def source_ids(path):
@@ -20,11 +40,14 @@ def source_ids(path):
 
 
 def training_ids(motion, device):
-    source = torch.tensor(source_ids(motion.motion_path), device=device)
+    if os.environ.get("HOI_ROLLOUT_DIR"):
+        source = torch.tensor(rollout_families(motion.motion_path), device=device)
+    else:
+        source = torch.tensor(source_ids(motion.motion_path) // 5, device=device)
     if motion.num_clips not in (len(source), 2 * len(source)):
         raise ValueError("Unknown mirror layout")
     local = torch.arange(motion.num_clips, device=device)
-    train = source[local % len(source)] // 5 % 5 > 1
+    train = source[local % len(source)] % 5 > 1
     return local[train]
 
 

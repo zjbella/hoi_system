@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import os
 from pathlib import Path
 
 import numpy as np
@@ -11,10 +12,12 @@ from PIL import Image, ImageDraw
 from renderer import H, W, bold, cam, m, model, mono
 
 root = Path("../hoi_bank/outputs")
-joint_names = yaml.safe_load(Path("data/meta.yaml").read_text())["joint_names"]
+workspace = Path(os.environ.get("HOI_ROLLOUT_DIR", "outputs"))
+archive = Path(os.environ["HOI_ARCHIVE"]) if os.environ.get("HOI_ROLLOUT_DIR") else Path("data/smalltable_42clip_var5.npz")
+joint_names = yaml.safe_load((archive.parent/"meta.yaml").read_text())["joint_names"]
 rt.order = [model.joint(k).qposadr[0] for k in joint_names]
-pairs = np.load("outputs/reference_pairs.npz")
-raw = np.load("data/smalltable_42clip_var5.npz")
+pairs = np.load(workspace/"reference_pairs.npz")
+raw = np.load(archive)
 names = raw["motion_names"]
 offsets = np.cumsum(raw["motion_lengths"]) - raw["motion_lengths"]
 ref = np.concatenate(

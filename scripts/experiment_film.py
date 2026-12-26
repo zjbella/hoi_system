@@ -3,7 +3,7 @@
 import argparse
 from pathlib import Path
 import numpy as np
-from film import real, render, reference, pairs
+from film import real, render, reference, pairs, names
 
 
 def read(path):
@@ -67,7 +67,7 @@ def native(trace, others, scope):
             and pairs["active"][pairs["donors"][h, 0]].all()
         ):
             continue
-        if scope == "v00" and h % 5:
+        if scope == "v00" and not str(names[h]).removesuffix("__policy_rollout").endswith("_v00"):
             continue
         target = records[0][0][i][1]
         # Recover the median reference frame even for an early teacher termination.

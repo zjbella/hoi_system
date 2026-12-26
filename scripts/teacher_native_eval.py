@@ -1,4 +1,4 @@
-"""All 210 native motion IDs at a matched reset, with filtered finger contacts."""
+"""All native motion IDs at a matched reset, with filtered finger contacts."""
 
 import json
 import os
@@ -55,7 +55,8 @@ def main(cfg: TrainConfig):
     both_sides = os.getenv("TEACHER_BOTH_SIDES") == "1"
     assert not (mirror_probe and both_sides)
     if mirror_probe or both_sides:
-        cfg.task.num_envs = 420
+        count = 209 if os.getenv("HOI_ROLLOUT_DIR") else 210
+        cfg.task.num_envs = 2*count
     aa.init(cfg, auto_rank=True)
     from active_adaptation.helpers import make_env_policy
 
@@ -83,7 +84,8 @@ def main(cfg: TrainConfig):
     c = env.base_env.command_manager
     req = c.hand_request
     assert req.tracking_only and req.paired
-    req.pool_host = torch.arange(len(req.families), device=req.device)
+    count = len(req.families)
+    req.pool_host = torch.arange(count, device=req.device)
     window_test = os.getenv("PROBE_WINDOWS") == "1"
     from hoi1.restarts import PROBES, probe
 
@@ -101,7 +103,7 @@ def main(cfg: TrainConfig):
         req.pool_host = choose(req)
         print("PRIVILEGED CONTROL PROBE", CONDITIONS, flush=True)
     if mirror_probe or both_sides:
-        assert not (intervention or window_test) and req.total == 420
+        assert not (intervention or window_test) and req.total == 2 * count
         req.pool_host = torch.arange(req.total, device=req.device)
     req.pool_offset = 0
     assert len(req.pool_host) == env.num_envs
@@ -158,15 +160,7 @@ def main(cfg: TrainConfig):
         if os.getenv("RECORD"):
             ids = torch.arange(len(host), device=host.device)
             if os.getenv("RECORD") == "test":
-                ids = ids[
-                    torch.as_tensor(
-                        np.load(
-                            Path(__file__).resolve().parents[1]
-                            / "outputs/reference_pairs.npz"
-                        )["held"],
-                        device=host.device,
-                    )
-                ]
+                ids = ids[req.held[host]]
             record = effects.Trace(out / "native.trace.npz", c, origin, ids)
         finger_ids = [c.motion_body_names.index(a) for a in req.names]
         assert (host == req.pool_host).all()
@@ -266,7 +260,7 @@ def main(cfg: TrainConfig):
             "longest",
             int(limit.max()),
             "mirrored",
-            int((host >= 210).sum()),
+            int((host >= count).sum()),
             flush=True,
         )
         for step in range(max(int(limit.max()), cfg.task.max_episode_length)):
@@ -314,11 +308,11 @@ def main(cfg: TrainConfig):
             "held_dual": req.held[host] & req.active[host].all(1),
         }
         if both_sides:
-            assert torch.equal(limit[:210], limit[210:])
-            assert torch.equal(req.active[:210], req.active[210:].flip(1))
+            assert torch.equal(limit[:count], limit[count:])
+            assert torch.equal(req.active[:count], req.active[count:].flip(1))
             cohorts = {
                 f"{side}_{k}": v & mask
-                for side, mask in (("original", host < 210), ("reflected", host >= 210))
+                for side, mask in (("original", host < count), ("reflected", host >= count))
                 for k, v in cohorts.items()
                 if k in ("all", "one_hand", "two_hands")
             }

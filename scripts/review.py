@@ -32,6 +32,11 @@ GROUPS = [
     "历史权重与原始对照",
 ]
 NAMES = {
+    "rollout4_sym": "物理示范 · PPO 镜像增强 · Teacher",
+    "rollout4_distill": "物理示范 · 蒸馏组 · Teacher",
+    "rollout4_distill_student1": "物理示范 · Student1 · A / B / 重复 A",
+    "rollout4_distill_student2": "物理示范 · Student2 · A / B / 重复 A",
+    "rollout4_distill_program": "物理示范 · Student3 · A / B / 重复 A",
     **{f"final26_{archive}_v0{i}":f"纯跟踪最终权重 · {name}评测 · v0{i}" for archive,name in [("source","原始示范"), ("rollout","物理示范")] for i in range(5)},
     **{f"onehand26_v0{i}": f"单手 · 原始示范与物理回放 · v0{i}" for i in range(5)},
     **{f"cycle26_v0{i}": f"双手 · 3BC 物理反馈前后 · v0{i}" for i in range(5)},

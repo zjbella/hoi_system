@@ -1,13 +1,23 @@
 """Conditional denoising score matching on five frames over 400ms. CPU fit."""
 
-import torch as t, numpy as np, yaml
+import torch as t
+import numpy as np
+import yaml
+from pathlib import Path
+import os
 from torch import nn
 
 t.manual_seed(43)
 t.set_num_threads(4)
-meta = yaml.safe_load(open("data/meta.yaml"))
-z = np.load("data/smalltable_42clip_var5.npz")
-pairs = np.load("outputs/reference_pairs.npz")
+out = Path(os.environ.get("HOI_ROLLOUT_DIR", "outputs"))
+motion = (
+    Path(os.environ["HOI_ARCHIVE"])
+    if "HOI_ROLLOUT_DIR" in os.environ
+    else Path("data/smalltable_42clip_var5.npz")
+)
+meta = yaml.safe_load((motion.parent / "meta.yaml").read_text())
+z = np.load(motion)
+pairs = np.load(out / "reference_pairs.npz")
 b = meta["body_names"]
 names = meta["joint_names"]
 q = t.tensor(z["joint_pos"]).float()
@@ -22,7 +32,8 @@ feet = (
 f = t.cat(
     [q, (root - obj)[:, :2].norm(dim=1, keepdim=True), (root - obj)[:, 2:], feet], 1
 )
-train = (~pairs["held"]) & (np.arange(len(pairs["held"])) // 5 % 5 > 1)
+family = pairs["family"] if "family" in pairs else np.arange(len(pairs["held"])) // 5
+train = (~pairs["held"]) & (family % 5 > 1)
 valid = t.from_numpy(np.repeat(train, z["motion_lengths"].astype(int)))
 mu = f[valid].mean(0)
 sd = f[valid].std(0).clamp_min(0.09)
@@ -83,5 +94,5 @@ for ids in [
     weights[ids] = 1 / (6 * len(ids))
 t.save(
     dict(names=names, mu=mu, sd=sd, weights=weights, state=net.state_dict()),
-    "outputs/body.pt",
+    out / "body.pt",
 )

@@ -1,6 +1,7 @@
 """Build two-way distinguishable contact tasks using only reconstructed demonstrations."""
 
 from pathlib import Path
+import os
 import hashlib
 import json
 import numpy as np
@@ -9,12 +10,18 @@ from scipy.spatial.transform import Rotation
 from scipy.spatial import cKDTree
 
 root = Path(__file__).resolve().parents[1]
-bank = root / "outputs/generated_motion_novel_reconstruct.npz"
-motion = root / "data/smalltable_42clip_var5.npz"
+rollout = bool(os.environ.get("HOI_ROLLOUT_DIR"))
+out = Path(os.environ["HOI_ROLLOUT_DIR"]) if rollout else root / "outputs"
+bank = out / ("bank.npz" if rollout else "generated_motion_novel_reconstruct.npz")
+motion = (
+    Path(os.environ["HOI_ARCHIVE"])
+    if rollout
+    else root / "data/smalltable_42clip_var5.npz"
+)
 obj = root / "data/objects/smalltable"
 b = np.load(bank)
 d = np.load(motion)
-assert str(b["mode"]) == "reconstruct"
+assert str(b["mode"]) == ("rollout_exact" if rollout else "reconstruct")
 with motion.open("rb") as f:
     assert hashlib.file_digest(f, "sha256").hexdigest() == str(b["motion_sha256"])
 family = np.array([str(x).rsplit("_v", 1)[0] for x in b["motion_names"]])
@@ -108,6 +115,14 @@ for h in host:
     order = list({family[k]: k for k in reversed(order)}.values())[::-1]
     order.sort(key=lambda k: score[h, k] + 0.15 * reach[h, k])
     prefer = [k for k in order if same[h, k] == (h % 4 != 0)]
+    if rollout:
+        # Do not relax reach, heading or distinguishability for isolated poses.
+        prefer = [k for k in order if active[h].sum() == active[k].sum()]
+        available = [k for k in prefer if b["family"][k] % 5 > 1]
+        test = prefer[0] if prefer else h
+        pool = [k for k in available if not held[h] or family[k] != family[test]][:12]
+        choices.append([test] + pool + [-1] * (12 - len(pool)))
+        continue
     test = (prefer or order)[0]
     options = [k for k in order if not held[h] or family[k] != family[test]]
     assert options, h
@@ -117,7 +132,7 @@ for h in host:
     choices.append([test] + pool + [-1] * (12 - len(pool)))
 # Hold out donor families jointly for all variants of each held host.
 # Otherwise a sibling A_v1 can train on the same B reserved for A_v0.
-for f in np.unique(family[held]):
+for f in [] if rollout else np.unique(family[held]):
     members = np.flatnonzero(family == f)
     forbidden = {family[choices[a][0]] for a in members}
     for a in members:
@@ -141,7 +156,7 @@ path = seq.reshape(n, 10, 2, 6, 3).mean(3)
 with bank.open("rb") as f:
     digest = hashlib.file_digest(f, "sha256").hexdigest()
 np.savez_compressed(
-    root / "outputs/reference_pairs.tmp.npz",
+    out / "reference_pairs.tmp.npz",
     bank_sha=digest,
     donors=ids,
     turn=turn[host[:, None], z],
@@ -151,10 +166,16 @@ np.savez_compressed(
     path=path,
     event=t,
     held=held,
+    family=np.unique(family, return_inverse=True)[1],
+    has_alternative=k != host,
 )
-(root / "outputs/reference_pairs.tmp.npz").replace(root / "outputs/reference_pairs.npz")
+(out / "reference_pairs.tmp.npz").replace(out / "reference_pairs.npz")
 report = dict(
     hosts=n,
+    native_only=np.flatnonzero(k == host).tolist(),
+    train_without_donor=np.flatnonzero(
+        (ids[:, 1] < 0) & (np.unique(family, return_inverse=True)[1] % 5 > 1)
+    ).tolist(),
     train_pairs=int((ids[:, 1:] >= 0).sum()),
     reserved=int(held.sum()),
     changed_hand=int((~same[host, k]).sum()),
@@ -170,4 +191,4 @@ report = dict(
     max_reach_cm=float(reach[host, k].max() * 100),
 )
 print(report)
-(root / "outputs/reference_audit.json").write_text(json.dumps(report, indent=2))
+(out / "reference_audit.json").write_text(json.dumps(report, indent=2))

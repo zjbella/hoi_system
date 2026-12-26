@@ -140,7 +140,7 @@ class hand_request(ObservationV2):
         self.path = _resolve_motion_path(bank_path)
         self.pair_path = _resolve_motion_path(pair_path)
         with np.load(self.path) as z:
-            if str(z["mode"]) != "reconstruct":
+            if str(z["mode"]) != ("rollout_exact" if os.getenv("HOI_ROLLOUT_DIR") else "reconstruct"):
                 raise ValueError("Event labels require the aligned reconstruction bank")
             self.names = z["contact_body_names"].tolist()
             self.families = [str(n).rsplit("_v", 1)[0] for n in z["motion_names"]]
@@ -199,15 +199,20 @@ class hand_request(ObservationV2):
         from pathlib import Path
 
         m = c.motion
-        cues = json.loads(
-            (
-                Path(__file__).resolve().parents[2] / "configs/reference_events.json"
-            ).read_text()
-        )
+        directory = os.getenv("HOI_ROLLOUT_DIR")
+        config = Path(directory) if directory else Path(__file__).resolve().parents[2] / "configs"
+        cues = json.loads((config / "reference_events.json").read_text())
         with np.load(m.motion_path, allow_pickle=False) as raw:
             names = list(raw["motion_names"])
-        if not getattr(c, "raw_sequence", False):
+        if directory or not getattr(c, "raw_sequence", False):
             assert list(cues) == names
+        if directory:
+            from .raw_tracking import rollout_families
+            family = torch.tensor(rollout_families(m.motion_path), device=self.device)
+            with open(m.motion_path, "rb") as fp:
+                assert hashlib.file_digest(fp,"sha256").hexdigest() == json.loads((config/"archive.json").read_text())["motion_sha256"]
+        else:
+            family = torch.arange(len(names),device=self.device) // 5
         assert m.num_clips in (len(names), 2 * len(names))
         n = len(names)
         self.families = [k.rsplit("_v", 1)[0] for k in names]
@@ -216,7 +221,7 @@ class hand_request(ObservationV2):
         self.body = [c.robot.body_names.index(k) for k in self.names]
         fi = [m.body_names.index(k) for k in self.names]
         ids = torch.arange(self.total, device=self.device)
-        if getattr(c, "raw_sequence", False):
+        if not directory and getattr(c, "raw_sequence", False):
             from .raw_tracking import matched_schedule
             assert self.paired
             matched_schedule(self, c, fi)
@@ -228,11 +233,11 @@ class hand_request(ObservationV2):
                 .any(-1)
             )
             assert self.active.any(-1).all()
-            self.held = (ids % n // 5 % 5) == 0
+            self.held = (family[ids % n] % 5) == 0
             self._calendar(c, fi, ids, self.event)
         if not self.paired:
             valid = c._valid_clip_ids
-            c._valid_clip_ids = valid[(valid % n // 5 % 5) > 1]
+            c._valid_clip_ids = valid[family[valid % n] % 5 > 1]
         self.host = torch.zeros(self.num_envs, dtype=torch.long, device=self.device)
         self.choice = self.host
         self.labels = ("end_pose", "end_moved", "single_cue", "full_length")
@@ -303,8 +308,17 @@ class hand_request(ObservationV2):
                 fingers[:n].mean(3), tensor("path").float(), atol=0.001
             )
             ids = tensor("donors").long()
+            rollout = bool(os.getenv("HOI_ROLLOUT_DIR"))
+            if rollout:
+                from .raw_tracking import rollout_families
+                family = tensor("family").long()
+                np.testing.assert_array_equal(family.cpu().numpy(), rollout_families(motion.motion_path))
+                if ((ids[:,1:] >= 0) & (family[ids[:,1:].clamp_min(0)] % 5 <= 1)).any():
+                    raise ValueError("Evaluation family in training donors")
+            else:
+                family = torch.arange(n, device=self.device) // 5
             self.held = tensor("held").repeat(total // n)
-            if (ids[:, 0] < 0).any() or (ids >= n).any() or (ids[:, 1] < 0).any():
+            if (ids[:, 0] < 0).any() or (ids >= n).any() or (not rollout and (ids[:, 1] < 0).any()):
                 raise ValueError("Missing or invalid donors")
             if ((ids[:, 1:] == ids[:, :1]) & self.held[:n, None]).any():
                 raise ValueError("Reserved donor in training")
@@ -549,7 +563,7 @@ class hand_request(ObservationV2):
             self.counters = torch.zeros(3, 1 + len(self.labels), device=self.device)
             if not self.paired:
                 # Withhold entire families (including mirrored variants) for the V2 pipeline.
-                permitted = (torch.arange(n, device=self.device) // 5 % 5) > 1
+                permitted = family % 5 > 1
                 permitted &= ~self.held[:n]
                 valid = c._valid_clip_ids
                 c._valid_clip_ids = valid[permitted[valid % n]]

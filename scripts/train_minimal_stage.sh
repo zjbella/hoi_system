@@ -34,7 +34,9 @@ case "$stage" in
       parent=${checkpoint[0]#checkpoint_path=}
       if [[ -z ${LOOP_EVAL:-} && ${OPEN_CONDITION:-1} == 1 &&
             "$parent" == */student1/final.pt && " $* " == *" algo.tracking_prior=true "* ]];then
-        "$framework/venv/isaac51/.venv/bin/python" "$root/scripts/open_condition.py" "$parent" "$run_dir/initial.pt"
+        if [[ ${HOI_CONFIG_ONLY:-0} != 1 ]]; then
+          "$framework/venv/isaac51/.venv/bin/python" "$root/scripts/open_condition.py" "$parent" "$run_dir/initial.pt"
+        fi
         checkpoint=("checkpoint_path=$run_dir/initial.pt")
       fi
     fi
@@ -68,8 +70,11 @@ fi
 cd "$framework"
 export WANDB_ENTITY=${WANDB_ENTITY:-G1_Hoi}
 export WANDB_MODE=offline
-exec "$framework/venv/isaac51/.venv/bin/python" scripts/launch_ddp.py "${GPU_IDS:-4,5,6,7}" \
-  "$root/scripts/train_generator_minimal.py" \
+launch=(scripts/launch_ddp.py "${GPU_IDS:-4,5,6,7}" "$root/scripts/train_generator_minimal.py")
+if [[ ${HOI_CONFIG_ONLY:-0} == 1 ]]; then
+  launch=("$root/scripts/train_generator_minimal.py" --cfg job)
+fi
+exec "$framework/venv/isaac51/.venv/bin/python" "${launch[@]}" \
   "task=${TASK_NAME:-G1HoiObj}" "task.observation.mode.hand_request.strategy=${STRATEGY:-aligned}" "algo=$algo" \
   'algo.teacher_keys=[policy,extero,goal,longterm,future,mode]' \
   "algo.privileged_in_keys=${PRIV_KEYS:-[future,goal]}" \

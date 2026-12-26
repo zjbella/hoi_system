@@ -16,6 +16,10 @@ if [[ ${ARCHIVE:-source} == rollout ]];then
 elif [[ ${ARCHIVE:-source} != source ]];then exit 2
 fi
 if [[ $ranks == 1 ]];then args+=(algo.use_ddp=false);fi
+if [[ -n ${HOI_ROLLOUT_DIR:-} ]]; then
+  [[ ${ARCHIVE:-source} == rollout ]] || exit 2
+  if [[ $ranks -gt 1 ]]; then args+=(algo.use_ddp=true "algo.num_minibatches=$((4*ranks))"); fi
+fi
 if [[ -z ${2:-} && -e $RUN_DIR/wandb/latest-run ]];then echo "Use a fresh tag" >&2; exit 2; fi
 if [[ -n ${2:-} ]]; then
   export TEACHER_SAMPLER="$root/outputs/eval/$tag" RECORD=all

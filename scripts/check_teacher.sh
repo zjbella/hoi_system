@@ -12,6 +12,12 @@ if [[ ${ALIGNED_NATIVE:-0} == 1 ]];then
          '~task.reward.object.motion_hand_obj_relative_pos_error_exp' '~task.reward.object.goal_success_bonus')
 fi
 n=210
+if [[ -n ${HOI_ROLLOUT_DIR:-} ]];then
+  n=$(python -c 'import json,os;print(json.load(open(os.environ["HOI_ROLLOUT_DIR"]+"/archive.json"))["clips"])')
+  args+=("task.command.motion_path=$HOI_ARCHIVE"
+         "task.observation.mode.hand_request.bank_path=$HOI_ROLLOUT_DIR/bank.npz"
+         "task.observation.mode.hand_request.pair_path=$HOI_ROLLOUT_DIR/reference_pairs.npz")
+fi
 if [[ ${MOTOR_TEST:-0} == 1 ]];then n=375; fi
 if [[ ${PROBE_WINDOWS:-0} == 1 ]]; then n=840; fi
 bash scripts/train_minimal_stage.sh teacher "+task.observation.mode.hand_request.command_dim=${PROGRAM_DIM:-195}" checkpoint_path="$ck" task.num_envs="$n" algo.use_ddp=false \

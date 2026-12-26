@@ -47,7 +47,19 @@ for stage in teacher student1 student2 student3; do
              task.observation.mode.hand_request.effects_curriculum=false)
     fi
   fi
-  if [[ $stage == student3 && ! -s outputs/body.pt ]];then python scripts/fit_body_score.py;fi
+  if [[ -n ${HOI_ROLLOUT_DIR:-} ]]; then
+    test -s "$HOI_ROLLOUT_DIR/bank.npz"
+    test -s "$HOI_ROLLOUT_DIR/reference_pairs.npz"
+    args+=("task.command.motion_path=$HOI_ARCHIVE"
+           "task.observation.mode.hand_request.bank_path=$HOI_ROLLOUT_DIR/bank.npz"
+           "task.observation.mode.hand_request.pair_path=$HOI_ROLLOUT_DIR/reference_pairs.npz"
+           "algo.num_minibatches=$((4*ranks))")
+    if (( ranks > 1 ));then args+=(algo.use_ddp=true); fi
+    if [[ $stage == student3 ]];then
+      test -s "$HOI_ROLLOUT_DIR/body.pt"
+      args+=("task.reward.regularization.interaction_smp.path=$HOI_ROLLOUT_DIR/body.pt")
+    fi
+  elif [[ $stage == student3 && ! -s outputs/body.pt ]];then python scripts/fit_body_score.py;fi
   case $stage in
     teacher) frames=${TEACHER_FRAMES:-$frames};;
     student1) frames=${S1_FRAMES:-$frames};;
@@ -78,6 +90,10 @@ for stage in teacher student1 student2 student3; do
   git rev-parse HEAD > "$RUN_DIR/code_revision.txt"
   echo "$(date -Is) $stage global frames=$frames per rank=$N"
   "${cmd[@]}" "${args[@]}" total_frames="$frames" exp_name="program_${stage}" >"$RUN_DIR/run.log" 2>&1
+  if [[ ${HOI_CONFIG_ONLY:-0} == 1 ]]; then
+    prev="$RUN_DIR/final.pt"
+    continue
+  fi
   ck=$(python -c 'import yaml,sys;print(yaml.safe_load(open(sys.argv[1]))["run_dir"]+"/checkpoint_final.pt")' "$AA_RUN_STATE_DIR/run_state.yaml")
   test -s "$ck"
   ln -sfn "$ck" "$RUN_DIR/final.pt"
