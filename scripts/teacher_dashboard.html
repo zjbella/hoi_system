@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="zh-Hans"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>抓住、搬动与到达 · G1 Teacher 回放</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1320;--panel:#111f30;--rule:#2b3b4f;--text:#e9f0f7;--sub:#a3b6cc;--jade:#65e3bd;--sky:#8fbcff;--warm:#ffcb80}
+*{box-sizing:border-box}
+body{margin:0 auto;background:var(--bg);color:var(--text);font:15px/1.6 system-ui,"Noto Sans CJK SC",sans-serif;font-variant-numeric:tabular-nums;max-width:1650px;padding:0 clamp(12px,2.6vw,46px) 60px}
+header,.row,nav{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+header{justify-content:space-between;padding:16px 0;border-bottom:1px solid var(--rule)}
+nav{margin:20px 0 14px}header b{font-size:13px;letter-spacing:1.4px;color:var(--jade)}a{color:var(--jade);text-decoration:none}a:hover{text-decoration:underline}
+h1,h2,h3,p{margin:0} h1{font-size:clamp(20px,2.2vw,32px);font-weight:640;letter-spacing:.5px}
+h2{font-size:20px;margin-bottom:12px}h3{font-size:16px}
+p,small,.muted{color:var(--sub)}small,.muted{font-size:13px}p{max-width:90ch;line-height:1.85}
+select,button,input{font:inherit;font-size:14px;background:#16263a;border:1px solid #35475d;border-radius:7px;padding:7px 11px;color:inherit;min-width:0}
+button,select,input[type=checkbox]{cursor:pointer}button:hover,button:focus-visible,select:focus{border-color:var(--jade);color:var(--jade)}
+button.active{background:#193c3a;color:var(--jade);border-color:#3f9581}
+.flex{flex:1}.stage{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:20px}
+aside{display:flex;flex-direction:column;min-height:0;border-top:1px solid var(--rule);padding-top:10px;gap:9px}
+aside select{flex:1}
+#list{height:0;flex:1;overflow:auto;scrollbar-width:thin;scrollbar-color:var(--rule) transparent}
+.entry{border:1px solid transparent;border-bottom:1px solid var(--rule);display:grid;grid-template-columns:30px 1fr 44px;align-items:center;gap:7px;width:100%;padding:10px 6px;background:none;text-align:left}
+.entry small{font-size:12px;display:block}
+.entry span:last-child{display:flex;justify-content:space-around}i{display:inline-block;width:10px;height:10px;border-radius:50%;border:1px solid #688099;align-self:center}
+i.hit0{background:var(--jade);border-color:var(--jade)}i.hit1{background:var(--sky);border-color:var(--sky)}
+video{display:block;width:100%;max-height:73vh;aspect-ratio:1440/854;background:black;object-fit:contain;border-radius:7px}
+#tools{gap:7px;margin:10px 0}#tools button{padding:5px 9px}
+#now{padding:0 0 8px;font-weight:550}#now span{color:var(--sub);font-weight:400;font-size:13px}
+.legend{font-size:13px;color:var(--sub);display:flex;gap:16px;flex-wrap:wrap}
+section{border-top:1px solid var(--rule);margin-top:22px;padding-top:20px}
+.scroller{overflow:auto}table{width:100%;border-collapse:collapse;white-space:nowrap}
+td,th{text-align:right;padding:8px 11px;border-bottom:1px solid var(--rule)}
+td:first-child,th:first-child{text-align:left;padding-left:2px}td:last-child,th:last-child{padding-right:3px}th{font-size:13px;font-weight:500;color:var(--sub)}
+tbody tr:hover{background:#142436}.yes{color:var(--text)}.no{color:#8598b0}.green{color:var(--jade)}.blue{color:var(--sky)}.warm{color:var(--warm)}
+#detail{font-size:14px}.notes{display:grid;grid-template-columns:1fr 1fr;gap:18px 34px;margin:12px 0}
+.notes button{background:none;border:none;color:var(--warm);font-weight:600;text-align:left;padding:3px 0;font-size:15px}
+.notes p{font-size:14px}.box{background:var(--panel);padding:18px;border-radius:9px}
+#metric{display:flex;flex-wrap:wrap;gap:9px;align-items:center}
+#metric button{background:transparent;font-size:13px;padding:4px 9px}#metric button.active{background:#193c3a}
+details{margin:12px 0}summary{cursor:pointer;color:var(--sub)} details p{font-size:14px;margin-top:6px}
+#charts{display:grid;grid-template-columns:1fr 1fr;gap:18px}svg{display:block;width:100%;max-height:208px}
+svg text{fill:var(--sub);font:12px system-ui,sans-serif}
+label{font-size:13px;color:var(--sub);display:flex;align-items:center;gap:3px}
+@media(max-width:980px){.stage{grid-template-columns:1fr}#list{height:220px;flex:auto} .notes,#charts{grid-template-columns:1fr} nav .flex{display:none}nav select{width:100%} #list{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr))}.entry{grid-template-columns:22px 1fr 38px} body{font-size:14px}aside{margin-top:4px} td,th{padding:6px}}
+</style>
+</head><body>
+<header><b>G1 &nbsp; / &nbsp; OBJECT HOI &nbsp; · &nbsp; 2026.12.26</b><div class="row"><span class="muted">Teacher 训练中 &nbsp; · &nbsp; 42 组动作 × 5 个变体</span><a href="index.html">历史回放 ↗</a></div></header>
+<nav><h1>抓住、搬动与到达</h1><div class="flex"></div>
+<select id="run" aria-label="快照"><option value="equal">同进度对照　T2000 / T2000</option><option value="current">08:44 快照　T2300 / T2050</option></select>
+<select id="variant" aria-label="示范变体"></select><a id="mp4" target="_blank" rel="noopener">打开 MP4 ↗</a></nav>
+<div class="stage">
+<div style="min-width:0">
+<div id="now" class="row"></div>
+<video id="movie" preload="auto" playsinline muted controls aria-label="同源参考示范、纯 PPO 和指节监督 Teacher 三列同屏"></video>
+<div class="row" id="tools">
+<button id="prev">‹ 上一条</button><button id="next">下一条 ›</button>
+<button id="onset">参考初触</button><button id="event">提示时刻</button><button id="end">结束帧</button>
+<select id="rate" aria-label="播放速度"><option value="1">1×</option><option value=".5">0.5×</option><option value=".25">0.25×</option><option value="2">2×</option></select>
+<label><input type="checkbox" id="loop">单条循环</label><div class="flex"></div><a href="#analysis" id="results" class="muted">统计与曲线 ↓</a>
+</div>
+<div class="legend"><span>左列　原始参考</span><span class="green">中列　纯 PPO 镜像增强</span><span class="blue">右列　指节与受力面监督</span></div>
+<div class="scroller" id="detail"></div>
+<div id="explain" class="muted" style="margin-top:8px"></div>
+<details><summary>怎么看绿色指示灯、第一次受力点与结束标记</summary>
+<p>左列亮灯表示示范标记接触。中、右列亮灯表示该指节与桌子的实测力大于 1 N。T1、T2 是拇指两段，I、M、R、P 依次是食指、中指、无名指和小指。亮灯只说明这一刻有受力，不能直接认定夹住。下表数据按 50 Hz 计算，视频为 10 帧/秒，短暂受力可能在两帧之间。</p>
+<div id="patch"></div>
+<p>键盘左右方向键逐帧查看。上半画面看全身，下半画面看手。线框是物体目标，Err 为位置和旋转角误差，dMinZ 是桌子最低点相对初态的高度变化。END 表示该列已经停止执行，冻结最后状态等待其余列结束。视频用 Isaac Lab 记录的真实状态在 MuJoCo 重绘，没有重新求解动力学。</p></details>
+</div>
+<aside><div class="row"><h3>动作目录</h3><div class="flex"></div><span class="muted" id="count"></span></div>
+<div class="row"><select id="hand" aria-label="提示用手"><option value="all">全部用手</option><option value="single">单手提示</option><option value="only">全程单手</option><option value="dual">双手提示</option></select>
+<select id="split" aria-label="数据划分"><option value="all">全部划分</option><option value="train">训练集</option><option value="validation">验证集</option><option value="test">测试集</option></select></div>
+<div class="row"><select id="kind" aria-label="目标类型"><option value="all">全部目标类型</option><option value="lift">普通抬升</option><option value="inverted_lift">翻转抬升</option><option value="tilt">低位倾斜</option><option value="low">低位移动</option></select>
+<select id="outcome" aria-label="对照结果"><option value="all">全部结果</option><option value="11">均达标</option><option value="10">仅纯 PPO</option><option value="01">仅主线</option><option value="00">均未达标</option></select></div>
+<div class="row"><button id="reset">清空筛选</button><div class="flex"></div><span class="muted">曾达标</span><i class="hit0"></i><i class="hit1"></i></div>
+<div id="list"></div>
+<small>目录筛选作用于本变体的跳转和上、下一条。视频连续播放仍保留原始顺序。</small>
+</aside></div>
+<section><h2>从近景看动作 <span class="muted">　点击标题跳转到对应的接触前画面</span></h2>
+<div class="notes">
+<div><button data-at="equal/0/1">01　指尖压在桌面 ↗</button><p>示范右手持续接触并带动桌子。主线中指在桌面内侧短暂受力，桌子最大位移约 1.7 厘米，随后手离开。纯 PPO 的位移也只有约 6 厘米。</p></div>
+<div><button data-at="equal/0/9">09　双手抬起，再转身搬动 ↗</button><p>两组都把桌子抬离地面。纯 PPO 在转身前结束，主线继续搬运，结束误差约 2.3 厘米、7.8°。这条能看出抬起来与搬到位的区别。</p></div>
+<div><button data-at="equal/0/13">13　对夹后失去支撑 ↗</button><p>两组都短暂通过了指节对夹判据，随后桌子翻倒。结束时中列桌腿朝上，右列桌子侧倒。位移超过 20 厘米仍可能来自倾倒。</p></div>
+<div><button data-at="equal/0/15">15　举过头顶，朝向仍有偏差 ↗</button><p>示范将桌腿翻向上方。纯 PPO 完成翻转，结束位置误差约 8.7 厘米。主线也举过头顶，末帧却偏转约 68°，离目标还差 24 厘米。</p></div>
+<div><button data-at="current/0/10">10　较新快照中的双手搬运 ↗</button><p>主线转身后仍托住桌子，末帧误差约 5.7 厘米。纯 PPO 也抬起桌子，结束时仍差约 56 厘米。</p></div>
+<div><button data-at="current/0/24">24　桌面施力后桌子倾斜 ↗</button><p>参考右手靠近桌边。两组都能看到指尖在桌面内侧施力，随后桌子倾斜，末帧位置分别偏约 26、30 厘米。仅凭亮灯无法分辨这种差异。</p></div>
+</div></section>
+<section id="analysis"><h2>全部 210 条回放的统计 <span id="mode" class="muted"></span></h2>
+<div class="row" id="metric"></div>
+<div class="scroller" id="summary"></div>
+<p class="muted" id="summaryNote"></p>
+<details open><summary>手指受力后，单手能否夹住并移动桌子</summary>
+<div class="scroller" id="grip"></div>
+<p>接触窗口取提示前 0.2 秒到提示后 1.2 秒，每项要求连续至少 3 个控制步。仅压桌面指该窗口内指定手的全部有效受力点始终在桌面内侧，距边缘超过 1 厘米且距上表面不足 4 毫米。对夹要求示范指定的拇指与其他手指在相对面同时受力，接触点需离参考指节原点不超过 8 厘米、距近似表面不超过 12 毫米，且法向匹配。示范的接触面由指节位置近似，不能直接测量。允许其他有效抓法。</p>
+</details>
+<details open><summary>双手举得够高时，桌子是否还在掌控中</summary>
+<div class="scroller" id="lift_compare"></div>
+<p>举高指桌子最低点相对初态的升高量达到目标升高量的 70%，持续至少 0.2 秒。加上方向和受力限制后，同一时段内桌面法向与目标相差需小于约 40°，且 10 步中至少 8 步双手同时受力。这是较宽松的举升判据，不能替代完整目标位姿。表中结束角差用完整旋转计算。</p></details>
+<details><summary>目标分类、验证集门槛与对照范围</summary>
+<p>普通抬升要求桌子最低点升高至少 12 厘米，翻转抬升还要求桌面法向相对初始变化超过 90°。低位倾斜的法向变化至少 0.3 弧度。最后 0.2 秒保持指截至终止前连续 10 个控制步在目标内，没有额外延长回合。各条时长由参考目标帧决定，同条三列的上限相同。</p>
+<p>一组动作的 5 条变体有关联，不能当作 5 个独立动作。验证集只在最终权重检查是否能进入蒸馏。跑满至少 80%，单手按示范对夹后位移达到 20 厘米至少 50%，双手受力且移动至少 20 厘米至少 80%，曾达目标位姿至少 50%。</p>
+<p>两组均使用 1.266486 千克小桌、相同材质与惯量、起始速度、目标、上限。两组都读取自己的参考未来帧，不交换接触请求。主线还改变了编码器、未来手指观测和部分奖励权重，不能把结果差异全部归因于一个奖励。所有统计均为训练中快照。</p></details></section>
+<section><h2>训练曲线与左右镜像检查</h2>
+<div id="charts"></div><p class="muted">两组各 8192 环境，每 100 次更新平均一次，画到 T2000。训练日志的 success 表示运行到计划时长的 90%，跑满表示到达时长上限。两者都没有检查桌子到达目标。</p>
+<div class="scroller" id="mirror"></div>
+<p>另取 T2000 权重，210 条原动作和 210 条左右镜像动作分别独立执行。动作镜像相对误差取第 20 个控制步，将镜像观测得到的动作与原动作的镜像比较，用均方根差除以原动作均方根。该检查能发现左右响应不一致，尚不能说明哪段训练代码导致差异。</p></section>
+<script>const data=__DATA__;
+
+const $=id=>document.getElementById(id), m=$('movie'), fmt=n=>Number(n).toFixed(1), cm=n=>fmt(n*100), sec=n=>(n/50).toFixed(2)+' 秒', yes=n=>n?'✓':'—';
+const hands=['无','左手','右手','双手'],splits={train:'训练集',validation:'验证集',test:'测试集'},kinds={lift:'普通抬升',inverted_lift:'翻转抬升',tilt:'低位倾斜',low:'低位移动'};
+const filters=['hand','split','kind','outcome'],names=['<span class="green">纯 PPO</span>','<span class="blue">指节监督</span>'];
+function table(title,rows){return '<table><thead><tr>'+title.map(x=>'<th>'+x+'</th>').join('')+'</tr></thead><tbody>'+rows.map(r=>'<tr>'+r.map(x=>'<td>'+x+'</td>').join('')+'</tr>').join('')+'</tbody></table>'}
+let run='equal',variant=0,ix=0,chapters=[],filtered=[],file='',measure='pose',pending=false;
+const rows=()=>data[run],pair=j=>rows().map(a=>a[chapters[j].host]),tick=()=>chapters[ix];
+function list(){
+ let html='';filtered=[];
+ chapters.forEach((c,j)=>{
+  let [a,b]=pair(j), h=$('hand').value;
+  if((h==='single'&&a.cue===3)||(h==='only'&&(a.cue===3||a.both_full))||(h==='dual'&&a.cue!==3))return;
+  if(['kind','split'].some(k=>$(k).value!=='all'&&$(k).value!==a[k]))return;
+  if($('outcome').value!=='all'&&$('outcome').value!==String(a.pose)+b.pose)return;
+  filtered.push(j);
+  html+='<button id="ch'+j+'" data-index="'+j+'" class="entry'+(ix===j?' active':'')+'"><span>'+String(j+1).padStart(2,'0')+'</span><span>'+hands[a.cue]+' · '+kinds[a.kind]+'<small>'+splits[a.split]+'　'+sec(a.horizon)+'</small></span><span><i class="'+(a.pose?'hit0':'')+'"></i><i class="'+(b.pose?'hit1':'')+'"></i></span></button>'
+ });
+ $('count').textContent=filtered.length+' / 42';
+ $('list').innerHTML=html||'<p>当前筛选无匹配动作。</p>';
+}
+function show(){
+ let c=tick(),arr=pair(ix),a=arr[0];
+ $('now').innerHTML=String(ix+1).padStart(2,'0')+'　'+hands[a.cue]+' · '+kinds[a.kind]+' <span>'+a.motion+'　'+splits[a.split]+'　时长上限 '+sec(a.horizon)+'</span>';
+ $('detail').innerHTML=table(['方法','首次受力','对夹','最大位移','最近误差','结束误差','结束角差','曾达标','末帧达标','实际时长'],
+  arr.map((r,j)=>[names[j],r.first_load<0?'—':'<button data-t="'+r.first_load+'">'+hands[r.load_type]+' '+sec(r.first_load)+'</button>',r.ref_opposition>=3?yes(r.opposed>=3):'不要求',cm(r.max_move_m)+' cm',cm(r.closest_m)+' cm',cm(r.end_m)+' cm',fmt(r.end_rad*180/Math.PI)+'°',yes(r.pose),yes(r.end_pose),'<button data-t="'+r.end+'">'+sec(r.end)+(r.timeout?'':' · 早停')+'</button>']));
+ $('explain').textContent='参考首次接触 '+sec(a.onset)+'，提示 '+sec(a.event)+'。'+(a.cue!==3&&a.both_full?'该示范在其他时段也出现双手接触。':'')+'点击受力或结束时间跳转到对应视频帧。'+(a.target>=.12?' 目标升高 '+cm(a.target)+' cm，纯 PPO 与主线最高分别为 '+arr.map(r=>cm(r.peak)).join('、')+' cm。':'');
+ $('patch').innerHTML=arr.map((r,j)=>'<p>'+names[j]+'　'+['L','R'].map((s,k)=>hands[k+1]+' '+(r[s+'_patch_m']||'未受力')).join('　')+'</p>').join('')+'<small>每只手首次受力的指节及其桌子坐标系 (x, y, z)，单位为米。</small>';
+ document.querySelectorAll('.entry').forEach(e=>e.classList.toggle('active',+e.dataset.index===ix));
+ let cur=$('ch'+ix), box=$('list');
+ if(cur){
+  let x=cur.getBoundingClientRect(),y=box.getBoundingClientRect();
+  if(x.top<y.top||x.bottom>y.bottom)box.scrollTop+=x.top-y.top-50
+ }
+ history.replaceState(null,'','#'+run+'/'+variant+'/'+(ix+1));
+}
+function jump(t,play=false){
+ let c=tick(),local=Math.min(c.seconds-.1,Math.max(0,Math.round(t*10)/10));
+ if(!play)m.pause();
+ m.currentTime=c.start+local+.003;
+ if(play)m.play().catch(()=>{});
+}
+function go(j,offset=0,play=false){
+ ix=j;show();jump(offset,play)
+}
+function change(which,v,j,near=false){
+ run=which;variant=v;ix=j;$('run').value=run;$('variant').value=String(v);
+ file=run==='equal'?'paired2000_v0'+v:'paired_current'+(v?'_v0'+v:'');
+ chapters=data.films[file];$('mp4').href=file+'.mp4';
+ list();show();summary();
+ m.pause();pending=true;m.onloadedmetadata=()=>{m.playbackRate=Number($('rate').value);pending=false;jump(near?pair(ix)[0].onset/50-.35:0,near)};
+ m.src=file+'.mp4';
+}
+function step(dir){
+ if(!filtered.length)return;
+ let j=dir>0?(filtered.find(x=>x>ix)??filtered[0]):(filtered.slice().reverse().find(x=>x<ix)??filtered.at(-1));
+ go(j,0,!m.paused);
+}
+function sync(){
+ if(pending||!chapters.length||m.seeking)return;
+ if($('loop').checked&&!m.paused&&m.currentTime>=tick().start+tick().seconds-.012){jump(0,true);return}
+ let j=0;while(j+1<chapters.length && chapters[j+1].start<=m.currentTime+.0001)j++;
+ if(ix!==j){ix=j;show()}
+}
+m.addEventListener('timeupdate',sync);m.addEventListener('seeked',sync);
+function animate(){if(!m.paused)sync();requestAnimationFrame(animate)}animate();
+m.onended=()=>{if($('loop').checked)jump(0,true)};
+$('variant').innerHTML=Array.from({length:5},(_,j)=>'<option value="'+j+'">变体 v0'+j+'</option>').join('');
+$('variant').onchange=()=>change(run,Number($('variant').value),ix);
+$('run').onchange=()=>change($('run').value,variant,ix);
+$('rate').onchange=()=>m.playbackRate=Number($('rate').value);
+$('prev').onclick=()=>step(-1);$('next').onclick=()=>step(1);
+$('end').onclick=()=>jump(tick().seconds-.1);
+$('onset').onclick=()=>jump(pair(ix)[0].onset/50);
+$('event').onclick=()=>jump(tick().event);
+filters.forEach(id=>$(id).onchange=()=>{list();if(!filtered.includes(ix)&&filtered.length)go(filtered[0])});
+$('results').onclick=e=>{e.preventDefault();$('analysis').scrollIntoView()};
+function clear(){filters.forEach(id=>$(id).value='all');list()}
+$('reset').onclick=clear;
+$('list').onclick=e=>{let b=e.target.closest('button');if(b)go(+b.dataset.index,0,true)};
+$('detail').onclick=e=>{let b=e.target.closest('button');if(b)jump(Math.ceil(+b.dataset.t/5)/10)};
+document.addEventListener('keydown',e=>{
+ if(['SELECT','INPUT','VIDEO'].includes(e.target.tagName)||e.altKey||e.ctrlKey||e.metaKey)return;
+ if(e.key==='ArrowRight'||e.key==='ArrowLeft'){e.preventDefault();jump(m.currentTime-tick().start+(e.key==='ArrowRight' ? .1 : -.1))}
+});
+function loadLink(hash,near=false){
+ let [r,v,ch]=hash.split('/');
+ if(!['equal','current'].includes(r)||!Number.isInteger(+v)||!(+v>=0&&+v<5)||!Number.isInteger(+ch)||!(+ch>=1&&+ch<=42)){r='equal';v=0;ch=1}
+ change(r,+v,+ch-1,near)
+}
+document.querySelectorAll('[data-at]').forEach(b=>b.onclick=()=>{clear();loadLink(b.dataset.at,true);$('run').closest('nav').scrollIntoView()});
+window.onhashchange=()=>loadLink(location.hash.slice(1));
+const groups=[['全部',r=>true],['单手提示',r=>r.cue!==3],['全程单手',r=>!r.both_full&&r.cue!==3],['双手提示',r=>r.cue===3],['双手普通抬升',r=>r.cue===3&&r.kind==='lift'],['双手翻转抬升',r=>r.cue===3&&r.kind==='inverted_lift'],['双手低位移动',r=>r.cue===3&&r.kind==='low'],['双手低位倾斜',r=>r.cue===3&&r.kind==='tilt'],['训练集',r=>r.split==='train'],['验证集',r=>r.split==='validation'],['测试集',r=>r.split==='test']];
+const sum=(a,f)=>a.filter(f).length;
+function median(a){a.sort((x,y)=>x-y);return (a[Math.floor((a.length-1)/2)]+a[Math.floor(a.length/2)])/2}
+const metrics={pose:['曾达标','位置误差 ≤15 厘米，旋转误差 ≤0.4 弧度，两者须同一时刻满足。最近误差只看位置。'],end_pose:['结束达标','每条回放的最后一个有效控制步同时满足位置与旋转阈值。'],last_10_pose:['最后 0.2 秒保持','末尾连续 10 个控制步均达到目标位姿。'],timeout:['跑满','达到参考目标帧规定的时长上限。'],move:['移动 ≥20 cm','任一时刻的桌子质心位置相对初始移动至少 20 厘米，包含倾倒。'],loaded:['指定手受力','提示窗口内指定手连续至少 3 个控制步受力，双手要求同时受力。']};
+function summary(){
+ $('mode').textContent=run==='equal'?'　双方 T2000':'　T2300 与 T2050，训练进度不同';
+ $('metric').innerHTML=Object.entries(metrics).map(([k,a])=>'<button data-m="'+k+'" class="'+(k===measure?'active':'')+'">'+a[0]+'</button>').join('');
+ let ratio=(a,f)=>sum(a,f)+' / '+a.length;
+ let body=groups.map(([title,f])=>{
+  let g=rows().map(a=>a.filter(f)),col=g.map(a=>sum(a,r=>measure==='move'?r.max_move_m>=.2:measure==='loaded'?r.loaded>=3:r[measure]));
+  return [title,g[0].length,...col.map((n,j)=>'<span class="'+(j?'blue':'green')+'">'+n+' · '+fmt(100*n/g[j].length)+'%</span>'),...g.map(a=>cm(median(a.map(r=>r.closest_m)))+' cm'),...g.map(a=>cm(median(a.map(r=>r.end_m)))+' cm')]
+ });
+ $('summary').innerHTML=table(['范围','条数',...names,'PPO 最近中位','主线最近中位','PPO 结束中位','主线结束中位'],body);
+ $('summaryNote').textContent=metrics[measure][1]+' 统计包含五个变体，不随播放目录筛选变化。';
+ let liftRows=[];
+ for(let kind of ['lift','inverted_lift']){
+  rows().forEach((a,j)=>{
+   let group=a.filter(r=>r.cue===3 && r.kind===kind);
+   liftRows.push([kinds[kind],names[j],ratio(group,r=>r.raised),ratio(group,r=>r.supported),ratio(group,r=>r.pose),fmt(median(group.map(r=>r.end_rad))*180/Math.PI)+'°']);
+  })
+ }
+ $('lift_compare').innerHTML=table(['双手提示','方法','举到 70%','举高且方向和受力合格','曾达标','结束角差中位'],liftRows);
+ $('grip').innerHTML=table(['单手提示','连续受力','仅压桌面','拇指与其他指同时受力','按示范对夹','对夹后位移 ≥20 cm','对夹后移动且曾达标'],rows().map((a,j)=>{
+  let one=a.filter(r=>r.cue!==3),req=one.filter(r=>r.ref_opposition>=3);
+  return [names[j],ratio(one,r=>r.loaded>=3),ratio(one,r=>r.only_top),ratio(one,r=>r.actor_together>=3),ratio(req,r=>r.opposed>=3),ratio(req,r=>r.opposed_then_move),ratio(req,r=>r.opposed_then_move&&r.pose)]
+ }));
+}
+$('metric').onclick=e=>{if(e.target.dataset.m){measure=e.target.dataset.m;summary()}};
+function chart(k,title){
+ let s='<h3>'+title+'</h3><svg viewBox="0 0 510 180" role="img" aria-label="'+title+'">';
+ for(let p of [0,.25,.50,.75,1]){
+  let y=145-p*132;s+='<text x="0" y="'+(y+4)+'">'+(p*100)+'%</text><path stroke="#34465c" d="M43 '+y+'H493"/>';
+ }
+ for(let x of [100,500,1000,1500,2000])s+='<text x="'+(43+(x-100)*.23)+'" y="166" text-anchor="middle">'+x+'</text>';
+ let label='';
+ data.curves.forEach((series,j)=>{
+  let line=series.map(r=>(43+(r[0]-100)*.23)+','+(145-r[k]*132)).join(' ');
+  s+='<polyline points="'+line+'" stroke="'+(j?'#8fbcff':'#65e3bd')+'" stroke-width="2.5" fill="none"/>';
+  label+=names[j]+' '+fmt(series.at(-1)[k]*100)+'%　';
+ });
+ return '<div class="box">'+s+'</svg><small>T1901–2000　'+label+'</small></div>';
+}
+$('charts').innerHTML=chart(1,'跑满计划时长')+chart(2,'运行到计划时长的 90%');
+$('mirror').innerHTML=table(['T2000 独立复测','动作镜像相对误差','原动作达标','镜像达标','原动作重复分歧','原动作与镜像分歧'],data.mirror.map(([gap,r,repeat,diff],j)=>[names[j],fmt(100*gap)+'%',...[r.original_all.goal,r.reflected_all.goal,repeat,diff].map(n=>n+' / 210')]));
+loadLink(location.hash.slice(1));
+</script></body></html>

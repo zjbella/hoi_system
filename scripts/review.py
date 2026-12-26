@@ -32,6 +32,15 @@ GROUPS = [
     "历史权重与原始对照",
 ]
 NAMES = {
+    **{
+        f"paired2000_v0{i}": f"T2000 · 原始示范与两组 Teacher · 变体 {i + 1}/5"
+        for i in range(5)
+    },
+    "paired_current": "12 月 26 日 · PPO T2300 与指节监督 T2050 · 变体 1/5",
+    **{
+        f"paired_current_v0{i}": f"12 月 26 日 · PPO T2300 与指节监督 T2050 · 变体 {i + 1}/5"
+        for i in range(1, 5)
+    },
     "reference_final": "同起点最终对照 · 示范、纯 PPO、指节与受力面监督",
     "link1000": "T1000 · 参考初速和终止帧已对齐",
     "same_start1000": "T1000 · 旧版零初速和原始时长",
@@ -196,6 +205,9 @@ def build(directory, verify):
     if not movies:
         raise ValueError("No complete movies found")
     priority = [
+        *(f"paired2000_v0{i}" for i in range(5)),
+        "paired_current",
+        *(f"paired_current_v0{i}" for i in range(1, 5)),
         "ref_main",
         "ref_control",
         "link1000",
@@ -230,6 +242,11 @@ def build(directory, verify):
         {"groups": GROUPS, "movies": movies}, ensure_ascii=False, separators=(",", ":")
     ).replace("<", r"\u003c")
     template = Path(__file__).with_name("review.html").read_text()
+    if (directory / "teacher_1226.html").is_file():
+        template = template.replace(
+            '<span id="count"',
+            '<a href="teacher_1226.html" style="color:#64e4c2">进入 12.26 双 Teacher 对照页 ↗</a> <span id="count"',
+        )
     output = directory / "index.html"
     output.write_text(template.replace("__LOCAL_MANIFEST__", data), encoding="utf-8")
     print(

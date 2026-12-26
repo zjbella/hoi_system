@@ -29,6 +29,11 @@ def main(cfg: TrainConfig):
             obs.noise_std = 0.0
     cfg.task.input.action.actions[0].max_delay = 0
     cfg.task.input.action.actions[0].alpha_range = [0.9, 0.9]
+    mirror_probe = os.getenv("TEACHER_MIRROR_PROBE") == "1"
+    both_sides = os.getenv("TEACHER_BOTH_SIDES") == "1"
+    assert not (mirror_probe and both_sides)
+    if mirror_probe or both_sides:
+        cfg.task.num_envs = 420
     aa.init(cfg, auto_rank=True)
     from active_adaptation.helpers import make_env_policy
 
@@ -72,11 +77,19 @@ def main(cfg: TrainConfig):
         assert not window_test
         req.pool_host = choose(req)
         print("PRIVILEGED CONTROL PROBE", CONDITIONS, flush=True)
+    if mirror_probe or both_sides:
+        assert not (intervention or window_test) and req.total == 420
+        req.pool_host = torch.arange(req.total, device=req.device)
     req.pool_offset = 0
     assert len(req.pool_host) == env.num_envs
     out = Path(os.environ["TEACHER_SAMPLER"])
     out.mkdir(parents=True, exist_ok=True)
     with torch.inference_mode(), set_exploration_type(ExplorationType.MODE):
+        if mirror_probe:
+            from teacher_mirror_probe import run_probe
+
+            run_probe(env, policy, actor, req, out)
+            os._exit(0)
         td = env.reset()
         assert (req.host == req.choice).all()
         first = c.time_steps.clone()
@@ -274,6 +287,15 @@ def main(cfg: TrainConfig):
             "held_single": req.held[host] & (req.active[host].sum(1) == 1),
             "held_dual": req.held[host] & req.active[host].all(1),
         }
+        if both_sides:
+            assert torch.equal(limit[:210], limit[210:])
+            assert torch.equal(req.active[:210], req.active[210:].flip(1))
+            cohorts = {
+                f"{side}_{k}": v & mask
+                for side, mask in (("original", host < 210), ("reflected", host >= 210))
+                for k, v in cohorts.items()
+                if k in ("all", "one_hand", "two_hands")
+            }
         if window_test:
             lane = torch.arange(n, device=req.device) % len(PROBES)
             cohorts = {

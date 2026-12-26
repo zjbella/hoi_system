@@ -18,4 +18,4 @@ bash scripts/train_minimal_stage.sh teacher "+task.observation.mode.hand_request
     algo.tracking_prior=true algo.gru_reads_mode=true 'algo.condition_keys=[longterm,mode]' \
     '~task.observation.extero.object_goal_progress' '~task.observation.extero.target_pos_b' \
     '~task.observation.extero.target_rot_b' eval=false wandb.mode=offline "${args[@]}"
-test -s "$TEACHER_SAMPLER/report.json"
+if [[ ${TEACHER_MIRROR_PROBE:-0} == 1 ]];then test -s "$TEACHER_SAMPLER/mirror.json";else test -s "$TEACHER_SAMPLER/report.json";fi
