@@ -37,6 +37,8 @@ ranks=$(awk -F, '{print NF}' <<<"$CARDS")
 args=()
 if [[ $stage == student3 ]];then
     args+=(algo.goal_only_ppo=true)
+else
+    args+=("task.reward.object.generated_state_tracking.bank_path=$HOI_ROLLOUT_DIR/bank.npz")
 fi
 bash scripts/train_minimal_stage.sh "$stage" "$parent" \
   "task.command.motion_path=$HOI_ARCHIVE" "task.observation.mode.hand_request.bank_path=$HOI_ROLLOUT_DIR/bank.npz" \
@@ -46,7 +48,7 @@ bash scripts/train_minimal_stage.sh "$stage" "$parent" \
   'algo.condition_keys=[longterm,mode]' algo.flat_tracking=true algo.tracking_prior=true algo.gru_reads_mode=true \
   "algo.lr=$lr" "algo.num_minibatches=$((4*ranks))" "task.num_envs=$NENV" \
   "total_frames=$((NENV*32*ranks*${UPDATES:-$updates}))" ++task.sim.physx.gpu_max_rigid_patch_count=524288 \
-  eval=false checkpoint_interval=50 upload_interval=200 "exp_name=${tag}_$stage" "${args[@]}"
+  wandb.mode=offline +task.command.reference_reset=true eval=false checkpoint_interval=50 upload_interval=200 "exp_name=${tag}_$stage" "${args[@]}"
 ck=$(python -c 'import yaml,sys;print(yaml.safe_load(open(sys.argv[1]))["run_dir"]+"/checkpoint_final.pt")' "$AA_RUN_STATE_DIR/run_state.yaml")
 test -s "$ck"
 ln -sfn "$ck" "$RUN_DIR/final.pt"
