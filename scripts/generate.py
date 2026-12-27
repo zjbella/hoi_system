@@ -10,7 +10,7 @@ from pathlib import Path
 import numpy as np
 import torch
 from deploy import infrastructure, prepare, propose, task
-from effect_flow import sample
+from effect_flow import sample, object_features
 from outcomes import EVENTS, infer, read
 from propose import decode
 
@@ -74,9 +74,45 @@ def attach(proposals, c, mass, clock, k):
     return proposals
 
 
-def physical_set(c, mass, clock, ck, k, seed, names, repair=0, noise_group=None):
+def physical_set(
+    c,
+    mass,
+    clock,
+    ck,
+    k,
+    seed,
+    names,
+    repair=0,
+    noise_group=None,
+    *,
+    object_name="smalltable",
+    object_geom=None,
+):
     """Pure learned sampler. No exemplar-neighbour search in this branch."""
-    x, post = sample(c, mass, clock, ck, k, seed, noise_group=noise_group)
+    # This decoder and the calibrated outcome head only know the smalltable collider.
+    if np.any(np.asarray(object_name).astype(str) != "smalltable"):
+        raise ValueError(
+            "Only smalltable is calibrated for execution. Use --samples-only for other meshes."
+        )
+    if object_geom is not None:
+        known = object_features({"task": c})
+        if not np.allclose(
+            object_features(dict(task=c, object_geom=object_geom)), known
+        ):
+            raise ValueError(
+                "Geometry differs from the smalltable collider. Use --samples-only."
+            )
+    x, post = sample(
+        c,
+        mass,
+        clock,
+        ck,
+        k,
+        seed,
+        noise_group=noise_group,
+        object_name=object_name,
+        object_geom=object_geom,
+    )
     fk, bounds = infrastructure(names, "cpu")
     x = prepare(torch.from_numpy(x), fk)
     if repair:
@@ -162,7 +198,17 @@ def deploy(
     z, mass, clock = state(x)
     c = task(z)
     p = physical_set(
-        c, mass, clock, flow, k, seed, np.load(links), repair, noise_group=noise_group
+        c,
+        mass,
+        clock,
+        flow,
+        k,
+        seed,
+        np.load(links),
+        repair,
+        noise_group=noise_group,
+        object_name=x.get("object_name", "smalltable"),
+        object_geom=x.get("object_geom"),
     )
     f = posterior(p, head, len(c))
     out = choose(p, f, len(c))
@@ -189,13 +235,50 @@ def main():
     ap.add_argument("--k", type=int, default=8)
     ap.add_argument("--seed", type=int, default=370)
     ap.add_argument("--repair", type=int, default=0)
+    ap.add_argument(
+        "--samples-only",
+        action="store_true",
+        help="Save raw flow knots and predicted effects, without the smalltable-specific decoder or selector.",
+    )
     args = ap.parse_args()
     torch.set_num_threads(3)
+    inputs = read(args.input)
+    flow = load(args.directory / "response_flow.pt")
+    if args.samples_only:
+        if args.repair:
+            ap.error("Repair needs a calibrated collider")
+        z, mass, clock = state(inputs)
+        c = task(z)
+        clips, effects = sample(
+            c,
+            mass,
+            clock,
+            flow,
+            args.k,
+            args.seed,
+            object_name=inputs.get("object_name", "smalltable"),
+            object_geom=inputs.get("object_geom"),
+        )
+        args.output.mkdir(parents=True, exist_ok=True)
+        np.savez_compressed(
+            args.output / "samples.npz",
+            clip=clips,
+            predicted_response=effects,
+            row=repeat(np.arange(len(c)), args.k),
+            seed=args.seed,
+            k=args.k,
+            **(
+                {"object_geom": object_features(dict(inputs, task=c))}
+                if flow.get("geom_dim")
+                else {}
+            ),
+        )
+        return
     model = load(args.directory / "effects.pt")
     out = deploy(
-        read(args.input),
+        inputs,
         model,
-        load(args.directory / "response_flow.pt"),
+        flow,
         args.k,
         args.seed,
         repair=args.repair,

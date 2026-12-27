@@ -112,6 +112,71 @@ def conditioning(p, condition="full"):
     return geo, columns(t[:, :53], t[:, 71:124])
 
 
+GEOM_DIM = 1024 + 3
+
+
+def object_features(p, ix=None):
+    """Mesh-frame unit PointNet++ descriptor and XYZ extents in metres.
+
+    Historical physics pools contain only smalltable and predate object_name.
+    Resolve after indexing, not before, so a filtered minibatch keeps its own mesh.
+    """
+    n = len(p["task"])
+    if ix is None:
+        ix = np.arange(n)
+    if "object_geom" in p:
+        raw = np.asarray(p["object_geom"], dtype=np.float32)
+        rows = (
+            np.broadcast_to(raw, (n, GEOM_DIM))[ix]
+            if raw.shape in ((GEOM_DIM,), (1, GEOM_DIM), (n, GEOM_DIM))
+            else None
+        )
+        if rows is None:
+            raise ValueError("object_geom must be [1027] or [batch,1027]")
+    else:
+        from genrl.data.geometry import object_shape_table
+
+        names = np.broadcast_to(
+            np.asarray(p.get("object_name", "smalltable")).astype(str), (n,)
+        )[ix]
+        if not len(names):
+            return np.empty((0, GEOM_DIM), dtype="f")
+        keys, inverse = np.unique(names, return_inverse=True)
+        if any(not k or not k.replace("_", "").isalnum() for k in keys):
+            raise ValueError("Expected object mesh identifiers")
+        rows = object_shape_table(
+            Path(__file__).resolve().parents[1] / "data", keys
+        ).numpy()[inverse]
+    norms = np.linalg.norm(rows[:, :1024], axis=1)
+    if (
+        not np.isfinite(rows).all()
+        or np.any(rows[:, -3:] <= 0)
+        or not np.allclose(norms, 1, atol=1e-3)
+    ):
+        raise ValueError(
+            "Need finite unit PointNet++ vectors and positive XYZ extents (m)"
+        )
+    return rows
+
+
+def model_context(p, ck):
+    """Use the same conditioning path during preference tuning and inference."""
+    a, j = map(torch.from_numpy, conditioning(p, ck.get("condition", "full")))
+    ctx = torch.cat([a, (((j - ck["bm"]) / ck["bs"]) @ ck["P"]) / ck["ps"]], 1)
+    c = ((ctx - ck["mu"]) / ck["sd"]).clamp(-4, 4)
+    if ck.get("geom_dim", 0):
+        if ck["geom_dim"] != GEOM_DIM:
+            raise ValueError("Unsupported geometry format")
+        return torch.cat([c, torch.from_numpy(object_features(p))], 1)
+    if "object_geom" in p or np.any(
+        np.asarray(p.get("object_name", "smalltable")) != "smalltable"
+    ):
+        raise ValueError(
+            "This legacy checkpoint has no geometry branch. Refit the flow."
+        )
+    return c
+
+
 def feedback(p, y, m, condition="full"):
     audit(p, y)
     rows = m["rows"]
@@ -150,7 +215,7 @@ def feedback(p, y, m, condition="full"):
         {key: p[key][ix] for key in ("task", "clock", "mass_ratio") if key in p},
         condition,
     )
-    return x, extra, a, b, weight.astype("f"), p["host"][ix]
+    return x, extra, a, b, weight.astype("f"), p["host"][ix], object_features(p, ix)
 
 
 def accepted_requests(p, y, motion, condition="full", source="request"):
@@ -210,7 +275,7 @@ def accepted_requests(p, y, motion, condition="full", source="request"):
         {k: p[k][ix] for k in ("task", "mass_ratio", "clock") if k in p}, condition
     )
     assert np.isfinite(x).all() and (w > 0).all()
-    values = (x, extra, a, j, w.astype("f"), p["host"][ix])
+    values = (x, extra, a, j, w.astype("f"), p["host"][ix], object_features(p, ix))
     if source == "mixture":
         # Entire trajectories, never interpolate two different grasps.
         return (
@@ -231,8 +296,14 @@ def basis(x, dim):
 
 
 class Flow(nn.Module):
-    def __init__(self, dim, condition):
+    def __init__(self, dim, condition, geom_dim=0):
         super().__init__()
+        self.geom_dim = geom_dim
+        if geom_dim:
+            # Mesh vectors have unit L2 norm. Keep metric size separate from shape.
+            # Never z-score either one over a single-object dataset.
+            self.shape = nn.Sequential(nn.Linear(1024, 32), nn.SiLU())
+            condition += 32 + 3
         self.net = nn.Sequential(
             nn.Linear(dim + condition + 3, 192),
             nn.SiLU(),
@@ -242,6 +313,15 @@ class Flow(nn.Module):
         )
 
     def forward(self, x, t, c):
+        if self.geom_dim:
+            c = torch.cat(
+                [
+                    c[:, : -self.geom_dim],
+                    self.shape(32 * c[:, -self.geom_dim : -3]),
+                    c[:, -3:],
+                ],
+                1,
+            )
         return self.net(
             torch.cat((x, t, (t * torch.pi).sin(), (t * torch.pi).cos(), c), 1)
         )
@@ -260,7 +340,9 @@ def fit(
         records = [accepted_requests(p, y, m, condition, target) for p, y, m in pairs]
     else:
         raise ValueError(target)
-    x, extra, a, b, w, h = [torch.from_numpy(np.concatenate(t)) for t in zip(*records)]
+    x, extra, a, b, w, h, geom = [
+        torch.from_numpy(np.concatenate(t)) for t in zip(*records)
+    ]
     if len(x) < 32:
         raise ValueError("Insufficient physically executed training clips")
     m, s = norm(x, 0.035)
@@ -279,7 +361,7 @@ def fit(
     mu, sd = norm(context, 0.04)
     c = ((context - mu) / sd).clamp(-4, 4)
     u = torch.cat((code, (extra - em) / es), 1).clamp(-5, 5)
-    f = Flow(u.size(1), c.size(1))
+    f = Flow(u.size(1), c.size(1), GEOM_DIM)
     opt = torch.optim.AdamW(f.parameters(), lr=0.001, weight_decay=0.002)
     decay = torch.optim.lr_scheduler.CosineAnnealingLR(opt, steps, eta_min=0.0001)
     for step in range(steps):
@@ -290,7 +372,7 @@ def fit(
         noisy = c[row] + 0.035 * torch.randn_like(c[row])
         if effect_loss == 0:
             x0[:, -8:] = 0
-        pred = f(torch.lerp(x0, x1, t), t, noisy)
+        pred = f(torch.lerp(x0, x1, t), t, torch.cat([noisy, geom[row]], 1))
         error = (pred - (x1 - x0)).square()
         loss = error[:, :-8].mean() + effect_loss * error[:, -8:].mean()
         opt.zero_grad(set_to_none=True)
@@ -303,6 +385,10 @@ def fit(
     # No training corpus in checkpoint, only learned weights, projections and moments.
     return {
         "state": f.state_dict(),
+        "geom_dim": GEOM_DIM,
+        "geom_encoder": "pointnet2.modelnet40.openpoints",
+        "geom_unique": len(torch.unique(geom, dim=0)),
+        "size_units": "metres",
         "m": m,
         "s": s,
         "B": B,
@@ -329,19 +415,25 @@ def fit(
 
 
 @torch.no_grad()
-def sample(task, mass_ratio, clock, ck, k=8, seed=233, steps=32, noise_group=None):
+def sample(
+    task,
+    mass_ratio,
+    clock,
+    ck,
+    k=8,
+    seed=233,
+    steps=32,
+    noise_group=None,
+    *,
+    object_name="smalltable",
+    object_geom=None,
+):
     """Sample without access to held demonstrations. CPU reproducible Heun integration."""
-    a, b = [
-        torch.from_numpy(t)
-        for t in conditioning(
-            {"task": task, "mass_ratio": mass_ratio, "clock": clock},
-            ck.get("condition", "full"),
-        )
-    ]
-    pose = (b - ck["bm"]) / ck["bs"]
-    ctx = torch.cat((a, (pose @ ck["P"]) / ck["ps"]), 1)
-    c = ((ctx - ck["mu"]) / ck["sd"]).clamp(-4, 4).repeat_interleave(k, 0)
-    f = Flow(len(ck["scale"]) + 8, len(ck["mu"]))
+    p = dict(task=task, mass_ratio=mass_ratio, clock=clock, object_name=object_name)
+    if object_geom is not None:
+        p["object_geom"] = object_geom
+    c = model_context(p, ck).repeat_interleave(k, 0)
+    f = Flow(len(ck["scale"]) + 8, len(ck["mu"]), ck.get("geom_dim", 0))
     f.load_state_dict(ck["state"])
     f.eval()
     u = torch.randn(

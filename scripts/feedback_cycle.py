@@ -15,7 +15,7 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 from campaign import initial, pack_external
-from effect_flow import Flow, conditioning, quarter, transform, rotate_vectors
+from effect_flow import Flow, model_context, quarter, transform, rotate_vectors
 from generate import TRANSFER, load, physical_set, posterior, pretrained
 from outcomes import audit, group_ids, read
 from trial import external
@@ -102,9 +102,9 @@ def fit(base, root, steps=600, seed=7601):
     b = quarter(p["task"])
     x = torch.from_numpy(transform(p["clip"], b))
     code = (((x - ck["m"]) / ck["s"]).flatten(1) @ ck["B"]) / ck["scale"]
-    a, j = map(torch.from_numpy, conditioning(p))
-    ctx = torch.cat([a, (((j - ck["bm"]) / ck["bs"]) @ ck["P"]) / ck["ps"]], 1)
-    ctx = ((ctx - ck["mu"]) / ck["sd"]).clamp(-4, 4)
+    ctx = model_context(p, ck)
+    if not torch.equal(ctx[winners], ctx[losers]):
+        raise ValueError("Mismatched task or object geometry in a preference pair")
     measured = np.column_stack(
         (
             rotate_vectors(y["effect_15"][winners, :6], b[winners]),
@@ -119,7 +119,7 @@ def fit(base, root, steps=600, seed=7601):
     lose = torch.cat([code[losers], targets], 1).clamp(-5, 5)
     assert torch.isfinite(win).all() and torch.isfinite(lose).all()
     torch.manual_seed(seed)
-    f = Flow(win.shape[1], ctx.shape[1])
+    f = Flow(win.shape[1], len(ck["mu"]), ck.get("geom_dim", 0))
     f.load_state_dict(ck["state"])
     fixed = copy.deepcopy(f).requires_grad_(False).eval()
     optim = torch.optim.AdamW(f.parameters(), lr=0.00015, weight_decay=0.001)
