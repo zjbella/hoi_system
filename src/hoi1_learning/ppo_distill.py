@@ -116,6 +116,7 @@ class PPODistillConfig:
     teacher_keys : Any = (OBS_KEY,OBS_PRIV_KEY)
     condition_keys: Any = (OBS_KEY,)
     gru_reads_mode: bool = False
+    flat_tracking: bool = False
     tracking_prior: bool = False
     goal_only_ppo: bool = False
 
@@ -189,6 +190,8 @@ class PPODistillConfig:
             raise ValueError(f"Unknown torch activation: {self.activation!r}")
 
     def get_class(self):
+        if self.flat_tracking and self.stage == "teacher":
+            return DistillTrackingTeacher
         return PPODistillPolicy
 
 
@@ -337,6 +340,59 @@ class MixedTeacherStudentRollout(nn.Module):
         return tensordict
 
 
+class DistillTrackingTeacher(nn.Module):
+    """Teacher stage of hoi.ppo_distill. Share the reference PPO kernel by composition.
+
+    No bottleneck, extra inputs or separate auxiliary losses in the expert.
+    Save a native flat state and a checked student transfer layout.
+    """
+    def __init__(self, cfg, core):
+        super().__init__()
+        self.cfg = cfg
+        self.core = core
+
+    @classmethod
+    def from_env(cls, cfg, env, device):
+        from ._flat_tracking import LAYOUT
+        from active_adaptation.learning.ppo.ppo_symaug import PPOConfig, PPOPolicy
+        if tuple(cfg.in_keys) != tuple(LAYOUT) or not cfg.symaug or not cfg.store_transitions:
+            raise ValueError("Flat tracking requires the native feature order, symmetry and full transitions")
+        if cfg.digit_posture_coef or cfg.teacher_symmetry_coef or cfg.wrist_teacher_coef:
+            raise ValueError("Auxiliary distill losses are disabled in flat tracking")
+        params = {k:getattr(cfg,k) for k in PPOConfig.__dataclass_fields__
+                  if hasattr(cfg,k) and k not in ("_target_", "name")}
+        core = PPOPolicy.from_env(PPOConfig(**params), env, device)
+        layout = {k:len(core.obs_transforms[k].state_dict()["perm"]) for k in core.in_keys}
+        if layout != LAYOUT:
+            raise ValueError(f"Unknown observation dimensions {layout}")
+        print("DistillTrackingTeacher transfer layout",layout,flush=True)
+        return cls(cfg,core)
+
+    def get_rollout_policy(self,mode="train",critic=False):
+        return self.core.get_rollout_policy(mode,critic)
+
+    def on_stage_start(self,stage,env):
+        self.core.on_stage_start(stage,env)
+
+    def train_op(self,data):
+        return self.core.train_op(data)
+
+    def compute_value(self,td):
+        return self.core.compute_value(td)
+
+    def state_dict(self):
+        from ._flat_tracking import LAYOUT
+        return self.core.state_dict() | {"tracking_layout":dict(LAYOUT)}
+
+    def load_state_dict(self,state_dict,strict=True):
+        if tuple(state_dict["in_keys"]) != tuple(self.core.in_keys):
+            raise ValueError("Incompatible teacher observation order")
+        failed=self.core.load_state_dict(state_dict,strict=True)
+        if failed:
+            raise RuntimeError(f"Partial teacher transfer: {failed}")
+        return []
+
+
 class PPODistillPolicy(TensorDictModuleBase):
     """A minimal standalone PPO policy with explicit extension points."""
 
@@ -390,11 +446,12 @@ class PPODistillPolicy(TensorDictModuleBase):
         action_dim = int(action_spec.shape[-1])
         Activation = getattr(nn, cfg.activation)
 
+        from ._flat_tracking import LAYOUT, TrackingNorm, make_paths, student_path
         vec_norm_list:list = []
         for key in self.in_keys:
             vec_norm_list.append(
                 Mod(
-                    VecNorm((int(fake_input[key].shape[-1]),), decay=1.0),
+                    (TrackingNorm if cfg.flat_tracking and key in LAYOUT else VecNorm)((int(fake_input[key].shape[-1]),), decay=1.0),
                     [key],
                     [_normed_key(key)]
                 )
@@ -409,78 +466,82 @@ class PPODistillPolicy(TensorDictModuleBase):
             raise ValueError("goal_only_ppo is the final PPO stage")
         def block(key,enabled):
             return [Mod(lambda x: torch.zeros_like(x) if enabled else x,[key],[key])] if cfg.tracking_prior else []
-        self.encoder_teacher = Seq(
-            CatTensors([_normed_key(key) for key in self.privileged_in_keys], "_teacher_enc_inp", sort=False),
-            *block("_teacher_enc_inp",cfg.goal_only_ppo),
-            Mod(
-                MLP(
-                    num_units=[priv_obs_dim, *cfg.encoder_num_units],
-                    activation=Activation,
-                    first_non_muon=True,
+        if cfg.flat_tracking:
+            make_paths(self, fake_input, _normed_key, GRUModule)
+            actor_input_dim = sum(LAYOUT.values())
+        else:
+            self.encoder_teacher = Seq(
+                CatTensors([_normed_key(key) for key in self.privileged_in_keys], "_teacher_enc_inp", sort=False),
+                *block("_teacher_enc_inp",cfg.goal_only_ppo),
+                Mod(
+                    MLP(
+                        num_units=[priv_obs_dim, *cfg.encoder_num_units],
+                        activation=Activation,
+                        first_non_muon=True,
+                    ),
+                    ["_teacher_enc_inp"],
+                    ["_priv_feature"],
+                )
+            ).to(device)
+
+            self.encoder_student = Seq(
+                CatTensors([_normed_key(key) for key in self.student_keys if cfg.gru_reads_mode or key not in self.condition_keys], "_student_enc_inp", sort=False),
+                Mod(
+                    GRUModule(priv_feature_dim, split=None),
+                    ["_student_enc_inp", "is_init", "adapt_hx"],
+                    ["_priv_pred", ("next", "adapt_hx")],
                 ),
-                ["_teacher_enc_inp"],
-                ["_priv_feature"],
+            ).to(self.device)
+
+            self.encoder_shared=Seq(
+                CatTensors([_normed_key(key) for key in self.student_keys if key not in self.condition_keys], "_shared_enc_inp", sort=False),
+                Mod(
+                    MLP(
+                        num_units=[student_obs_dim-condition_obs_dim, *cfg.encoder_num_units],
+                        activation=Activation,
+                        first_non_muon=True,
+                    ),
+                    ["_shared_enc_inp"],
+                    ["_share_feature"],
+                )
+            ).to(device)
+
+            self.encoder_condition = Seq(
+                CatTensors([_normed_key(key) for key in self.condition_keys], "_condition_enc_inp", sort=False),
+                *block("_condition_enc_inp",cfg.tracking_prior and cfg.stage in ("teacher","student1")),
+                Mod(
+                    MLP(
+                        num_units=[condition_obs_dim, *cfg.encoder_num_units],
+                        activation=Activation,
+                        first_non_muon=True,
+                    ),
+                    ["_condition_enc_inp"],
+                    ["_condition_feature"],
+                )
             )
-        ).to(device)
-
-        self.encoder_student = Seq(
-            CatTensors([_normed_key(key) for key in self.student_keys if cfg.gru_reads_mode or key not in self.condition_keys], "_student_enc_inp", sort=False),
-            Mod(
-                GRUModule(priv_feature_dim, split=None),
-                ["_student_enc_inp", "is_init", "adapt_hx"],
-                ["_priv_pred", ("next", "adapt_hx")],
-            ),
-        ).to(self.device)
-
-        self.encoder_shared=Seq(
-            CatTensors([_normed_key(key) for key in self.student_keys if key not in self.condition_keys], "_shared_enc_inp", sort=False),
-            Mod(
-                MLP(
-                    num_units=[student_obs_dim-condition_obs_dim, *cfg.encoder_num_units],
-                    activation=Activation,
-                    first_non_muon=True,
+            self.teacher_obs = Seq(
+                self.encoder_teacher,
+                self.encoder_shared,
+                self.encoder_condition,
+                CatTensors(
+                    ["_share_feature"] + ["_priv_feature"] + ["_condition_feature"],  # teacher = student + priv_feature
+                    "_obs_normed",
+                    del_keys=False,
+                    sort=False,
                 ),
-                ["_shared_enc_inp"],
-                ["_share_feature"],
-            )
-        ).to(device)
+            ).to(device)
 
-        self.encoder_condition = Seq(
-            CatTensors([_normed_key(key) for key in self.condition_keys], "_condition_enc_inp", sort=False),
-            *block("_condition_enc_inp",cfg.tracking_prior and cfg.stage in ("teacher","student1")),
-            Mod(
-                MLP(
-                    num_units=[condition_obs_dim, *cfg.encoder_num_units],
-                    activation=Activation,
-                    first_non_muon=True,
+            self.student_obs = Seq(
+                self.encoder_student,
+                self.encoder_shared,
+                self.encoder_condition,
+                CatTensors(
+                    ["_share_feature"] + ["_priv_pred"] + ["_condition_feature"],  # student = student + priv_pred
+                    "_obs_normed",
+                    del_keys=False,
+                    sort=False,
                 ),
-                ["_condition_enc_inp"],
-                ["_condition_feature"],
-            )
-        )
-        self.teacher_obs = Seq(
-            self.encoder_teacher,
-            self.encoder_shared,
-            self.encoder_condition,
-            CatTensors(
-                ["_share_feature"] + ["_priv_feature"] + ["_condition_feature"],  # teacher = student + priv_feature
-                "_obs_normed",
-                del_keys=False,
-                sort=False,
-            ),
-        ).to(device)
-
-        self.student_obs = Seq(
-            self.encoder_student,
-            self.encoder_shared,
-            self.encoder_condition,
-            CatTensors(
-                ["_share_feature"] + ["_priv_pred"] + ["_condition_feature"],  # student = student + priv_pred
-                "_obs_normed",
-                del_keys=False,
-                sort=False,
-            ),
-        ).to(device)
+            ).to(device)
 
         actor_mlp = MLP(
             num_units=[actor_input_dim, *cfg.actor_num_units],
@@ -543,17 +604,22 @@ class PPODistillPolicy(TensorDictModuleBase):
 
         self.encoder_student_ema = copy.deepcopy(self.encoder_student)
         self.encoder_student_ema.requires_grad_(False)
-        self.student_obs_ema = Seq(
-            self.encoder_student_ema,
-            self.encoder_shared,
-            self.encoder_condition,
-            CatTensors(
-                ["_share_feature", "_priv_pred", "_condition_feature"],
-                "_obs_normed",
-                del_keys=False,
-                sort=False,
-            ),
-        ).to(device)
+        if cfg.flat_tracking:
+            self.expert_actor = copy.deepcopy(self.actor).requires_grad_(False)
+            self.encoder_condition.apply(lambda m: nn.init.zeros_(m.weight) if isinstance(m, nn.Linear) else None)
+            self.student_obs_ema = student_path(self, self.encoder_student_ema)
+        else:
+            self.student_obs_ema = Seq(
+                self.encoder_student_ema,
+                self.encoder_shared,
+                self.encoder_condition,
+                CatTensors(
+                    ["_share_feature", "_priv_pred", "_condition_feature"],
+                    "_obs_normed",
+                    del_keys=False,
+                    sort=False,
+                ),
+            ).to(device)
 
         self.obs_transforms = {
             key: transform.to(device)
@@ -753,6 +819,10 @@ class PPODistillPolicy(TensorDictModuleBase):
 
     def get_rollout_policy(self, mode: str = "train", critic: bool = False):
         preproc = self.preproc if mode == "train" else VecNorm.freeze()(self.preproc)
+        if self.cfg.flat_tracking and (mode != "train" or self.cfg.stage == "student2"):
+            # The deployed policy can run even if reference groups are absent.
+            usable = Seq(*(self.preproc[self.in_keys.index(k)] for k in self.student_keys))
+            preproc = usable if mode == "train" else VecNorm.freeze()(usable)
         modules: list[nn.Module] = []
         if self.cfg.stage == "teacher":
             modules = [preproc, self.teacher_obs, self.actor]
@@ -850,7 +920,7 @@ class PPODistillPolicy(TensorDictModuleBase):
             self.actor.requires_grad_(True)
             self.critic.requires_grad_(True)
             actor_encoder = self.student_obs_ema
-            critic_encoder = self.teacher_obs
+            critic_encoder = self.student_obs_ema if self.cfg.flat_tracking else self.teacher_obs
             actor = self.actor
         else:
             raise ValueError(f"Invalid stage: {self.cfg.stage}")
@@ -912,7 +982,7 @@ class PPODistillPolicy(TensorDictModuleBase):
         with torch.no_grad():
             teacher_td = tensordict.copy()
             self.teacher_obs(teacher_td)
-            self.actor(teacher_td)
+            (self.expert_actor if self.cfg.flat_tracking else self.actor)(teacher_td)
             tensordict["teacher_loc"] = teacher_td["loc"].detach()
             tensordict["_priv_feature"] = teacher_td["_priv_feature"].detach()
 
@@ -981,7 +1051,10 @@ class PPODistillPolicy(TensorDictModuleBase):
     @torch.no_grad()
     def compute_value(self, tensordict: TensorDict):
         self.preproc(tensordict)
-        self.teacher_obs(tensordict)
+        if self.cfg.flat_tracking and self.cfg.stage == "student2":
+            self.student_obs_ema(tensordict)
+        else:
+            self.teacher_obs(tensordict)
         return self.critic(tensordict)
 
     @torch.no_grad()
@@ -1097,7 +1170,7 @@ class PPODistillPolicy(TensorDictModuleBase):
 
         if self.cfg.stage == "student2":
             with torch.no_grad():
-                critic_td = critic_encoder(tensordict.copy())
+                critic_td = actor_td if self.cfg.flat_tracking else critic_encoder(tensordict.copy())
         else:
             critic_td = critic_encoder(tensordict.copy())
         values = self.critic(critic_td)["state_value"]
@@ -1191,6 +1264,12 @@ class PPODistillPolicy(TensorDictModuleBase):
         return state
 
     def load_state_dict(self, state_dict, strict: bool = True):
+        if self.cfg.flat_tracking and "encoder_student" not in state_dict:
+            if self.cfg.stage != "student1":
+                raise ValueError("Train Student1 before student PPO")
+            from ._flat_tracking import load_teacher
+            load_teacher(self,state_dict)
+            return []
         succeeded = []
         failed = []
         for name, module in self.named_children():

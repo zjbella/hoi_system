@@ -1,5 +1,5 @@
 #!/bin/bash
-# Pure PPO full-sequence reference. Do not use its checkpoint to initialize ppo_distill.
+# Reference tracker. FLAT_DISTILL=1 publishes a checked transfer layout for Student1.
 set -eo pipefail
 source "$(dirname "$0")/env.sh"
 tag=${1:?unique run tag}
@@ -10,6 +10,12 @@ export RUN_DIR=$PWD/outputs/$tag/teacher WANDB_MODE=offline
 export AA_RUN_STATE_DIR=$RUN_DIR/completion
 N=${NENV:-8192}
 args=()
+algo=ppo_symaug
+if [[ ${FLAT_DISTILL:-0} == 1 ]];then
+  algo=hoi.ppo_distill
+  args+=(algo.flat_tracking=true algo.symaug=true algo.store_transitions=true
+         'algo.teacher_keys=[goal,future,extero,policy]' 'algo.privileged_in_keys=[goal,future]')
+fi
 if [[ ${ARCHIVE:-source} == rollout ]];then
   archive=$(realpath -e ../weave24/newrl/data/weave/smalltable_rollout.npz)
   args+=("task.command.motion_path=$archive")
@@ -31,7 +37,7 @@ mkdir -p "$RUN_DIR" "$AA_RUN_STATE_DIR"
 git rev-parse HEAD >"$RUN_DIR/code_revision.txt"
 cd "$AA_FRAMEWORK_ROOT"
 "$AA_FRAMEWORK_ROOT/venv/isaac51/.venv/bin/python" scripts/launch_ddp.py "$GPU_IDS" "$root/scripts/train_generator_minimal.py" \
- task=G1HoiObjNew algo=ppo_symaug 'algo.in_keys=[policy,extero,goal,future]' algo.muon=True algo.entropy_coef=0.0005 discard_unused_obs=false \
+ task=G1HoiObjNew algo="$algo" 'algo.in_keys=[policy,extero,goal,future]' algo.muon=True algo.entropy_coef=0.0005 discard_unused_obs=false \
  task.num_envs="$N" eval=false wandb.mode=offline checkpoint_interval=50 upload_interval=200 \
  ++task.sim.physx.gpu_max_rigid_patch_count=524288 total_frames="$((N*32*ranks*${TEACHER_UPDATES:-3200}))" \
  "exp_name=raw_$tag" "hydra.run.dir=$RUN_DIR" "${args[@]}"
