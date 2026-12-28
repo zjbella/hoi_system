@@ -7,6 +7,14 @@ stage=student3
 export LOOP_EVAL="$d/pool.npz" LOOP_RESULT="$d/$mode.npz" RUN_DIR="$d/hydra_$mode"
 args=(+task.observation.mode.hand_request.arm_points=true +task.observation.mode.hand_request.track_points=true)
 case "$mode" in
+palm27)
+ ckpt=${POLICY:?provide the matching Palm27 checkpoint}
+ export FLAT_DISTILL=1
+ args=(+task.observation.mode.hand_request.palm_pose=true
+       algo.flat_tracking=true algo.tracking_prior=true algo.gru_reads_mode=true algo.goal_only_ppo=true
+       'algo.teacher_keys=[goal,future,extero,policy]' 'algo.privileged_in_keys=[goal,future]'
+       'algo.condition_keys=[longterm,mode]' '~task.observation.extero.object_goal_progress'
+       '~task.observation.extero.target_pos_b' '~task.observation.extero.target_rot_b');;
 wrist) ckpt=../hoi_bank/outputs/extend_bc_wrist/final.pt;;
 surface) ckpt=../hoi_bank/outputs/fidelity/Surface15/final.pt
 args+=(+task.observation.mode.hand_request.wrist_only=true +task.observation.mode.hand_request.surface_mode=reward);;
@@ -31,7 +39,7 @@ if [[ -n ${HOI_ROLLOUT_DIR:-} ]];then
          "task.observation.mode.hand_request.bank_path=$HOI_ROLLOUT_DIR/bank.npz"
          "task.observation.mode.hand_request.pair_path=$HOI_ROLLOUT_DIR/reference_pairs.npz")
   # The frozen 3BC wrist runner uses Student3A with lower-body SMP.
-  if [[ $mode != wrist ]]; then
+  if [[ $mode != wrist && $mode != palm27 ]]; then
     args+=("task.reward.regularization.interaction_smp.path=$HOI_ROLLOUT_DIR/body.pt"
            '~task.reward.regularization.smp_guidance_reward')
   fi

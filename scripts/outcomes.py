@@ -306,6 +306,10 @@ def fit(pairs, kind="effects", seeds=(3, 17, 38), epochs=110, canonical=True):
 
 @torch.no_grad()
 def infer(p, ck):
+    if "rank" in ck:
+        from select_rank import predict
+        prior = infer(p, {k: v for k, v in ck.items() if k != "rank"})
+        return predict(p, prior, ck["rank"])
     if 'rerank' in ck:
         from intent_score import predict
         parent={k:v for k,v in ck.items() if k!='rerank'}

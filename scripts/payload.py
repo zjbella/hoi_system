@@ -41,11 +41,17 @@ def forecast_loads(out, head):
     from outcomes import infer
 
     keys = ("task", "clock", "center", "arm", "detail")
+    if "rank" in head:
+        keys += ("path", "miss", "penetration")
     n = len(out["clock"])
     states = {k: np.repeat(out[k], len(RATIOS), axis=0) for k in keys}
     states["mass_ratio"] = np.tile(RATIOS, n)
     result = infer(states, head)
+    extra = {}
+    if "success_prob" in result:
+        extra["load_success_prob"] = result["success_prob"].reshape(n, len(RATIOS), -1)
     return {
+        **extra,
         "load_grid_kg": np.broadcast_to(RATIOS * NOMINAL, (n, len(RATIOS))).copy(),
         "load_events": result["events"].reshape(n, len(RATIOS), -1),
         "load_effects": result["effects"].reshape(

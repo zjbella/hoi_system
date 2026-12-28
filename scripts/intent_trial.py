@@ -18,9 +18,9 @@ K = 4
 SEED = 77819
 
 
-def tasks(archive, inputs):
-    host, fam, z = starts(archive, inputs, 2)
-    h, j, g, q, c, mass, clock = external(z, SEED, "coverage")
+def tasks(archive, inputs, *, split=2, seed=SEED, variant="coverage"):
+    host, fam, z = starts(archive, inputs, split)
+    h, j, g, q, c, mass, clock = external(z, seed, variant)
     # 4 goals x 2 masses, one reset for every family/variant. Pull is a
     # signed displacement opposite the pelvis-to-table direction.
     move = np.flatnonzero(j == 0)

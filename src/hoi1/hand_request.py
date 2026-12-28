@@ -41,6 +41,7 @@ class hand_request(ObservationV2):
         sampling: str = "fixed",
         flip_probability: float = 0.0,
         arm_points: bool = False,
+        palm_pose: bool = False,
         surface_mode: str = "off",
         wrist_only: bool = False,
         track_points: bool = False,
@@ -84,7 +85,12 @@ class hand_request(ObservationV2):
             )
         if program and command_dim not in (15, 33, 195):
             raise ValueError("Use the 15, 33 or 195 dimensional hand command")
-        self.command_dim = command_dim
+        self.palm_pose = palm_pose
+        if palm_pose and (arm_points or preview or program or self.legacy or self.rich
+                          or native_only or tracking_only or surface_mode != "off"
+                          or strategy != "aligned" or os.getenv("CANDIDATE_BANK")):
+            raise ValueError("Palm pose requires the aligned hand-only student")
+        self.command_dim = 27 if palm_pose else command_dim
         self.program = program
         self.transport = transport
         self.goal_damping = bool(goal_damping and effects_curriculum)
@@ -98,7 +104,7 @@ class hand_request(ObservationV2):
                 "The program needs wrist-only guidance and physical patch sensors"
             )
         self.wrist_only = wrist_only
-        self.track_points = track_points or os.getenv("CONTACT_AUDIT") == "1"
+        self.track_points = palm_pose or track_points or os.getenv("CONTACT_AUDIT") == "1"
         self.surface_mode = surface_mode
         self.ticks = 0
         self.budget = float(os.getenv("FIDELITY_STEPS", "54912"))
@@ -392,6 +398,17 @@ class hand_request(ObservationV2):
                 center = torch.cat((center, center.flip(2) * sign), dim=1)
                 paths = torch.cat((paths, paths.flip(3) * sign), dim=1)
                 assert torch.equal(self.active[n:], self.active[:n].flip(1))
+            if self.palm_pose:
+                from hoi_geometry.palm import BASE_NAMES, align
+                self.palm_ids = [c.robot.body_names.index(name) for name in BASE_NAMES]
+                ids_base = [b.body_names.index(name) for name in BASE_NAMES]
+                pt = (b.seq["body_pos_w_seq"][:n, -1, ids_base]
+                      - b.seq["object_pos_w_seq"][:n, -1, None])
+                local = quat_rotate_inverse(q[:n, -1, :6], pt).reshape(n, 2, 3, 3)
+                self.palm_targets = align(local, fingers[:n, -1], center, rotation, total == 2*n)
+                if not torch.isfinite(self.palm_targets).all():
+                    raise ValueError("Invalid contact frame")
+                print("Palm27 enabled, 9 hand command + 2 x 9 geometry", flush=True)
             self.center = center.flatten(0, 1)
             self.paths = paths.flatten(0, 1)
             if self.surface_mode != "off":
@@ -480,7 +497,7 @@ class hand_request(ObservationV2):
             c, fi, b.reference_indices, self.event[b.sample_for_reference(order)]
         )
         if os.getenv("LOOP_EVAL"):
-            assert self.paired and self.arm_points and self.track_points
+            assert self.paired and (self.arm_points or self.palm_pose) and self.track_points
             with np.load(os.environ["LOOP_EVAL"]) as pool:
 
                 def tensor(key):
@@ -511,9 +528,13 @@ class hand_request(ObservationV2):
                 attrs = dict(
                     center=tensor("center"),
                     paths=tensor("path"),
-                    arm_targets=tensor("arm")[:, :, : self.arm_targets.size(2)],
+
                     active=tensor("active"),
                 )
+                if self.palm_pose:
+                    attrs["palm_targets"] = tensor("palm_targets")
+                else:
+                    attrs["arm_targets"] = tensor("arm")[:, :, : self.arm_targets.size(2)]
                 for key, value in attrs.items():
                     assert torch.isfinite(value).all()
                     setattr(self, key, torch.cat([getattr(self, key), value]))
@@ -770,13 +791,15 @@ class hand_request(ObservationV2):
         if hasattr(self, "disabled"):
             requested = requested & ~self.disabled
         center = self.center[k]
-        if self.program:
+        if self.program or self.palm_pose:
             center = center * requested[..., None]
         x = torch.cat([requested[:, :, None].float(), center], -1)
         obs = torch.cat(
             [x.flatten(1), (-self.phase()[:, None] / 50.0).clamp(-1.0, 2.0)], -1
         )
 
+        if self.palm_pose:
+            obs = torch.cat([obs, (self.palm_targets[k] * requested[..., None]).flatten(1)], 1)
         if getattr(self, "arm_points", False):
             disp = self.arm_targets[k] - self.center[k, :, None]
             extra = disp * self.active[k, :, None, None]
@@ -820,6 +843,9 @@ class hand_request(ObservationV2):
             return SymmetryTransform(torch.arange(245), torch.ones(245))
         indices = [4, 5, 6, 7, 0, 1, 2, 3, 8]
         signs = [1.0, 1.0, -1.0, 1.0, 1.0, 1.0, -1.0, 1.0, 1.0]
+        if self.palm_pose:
+            indices += list(range(18, 27)) + list(range(9, 18))
+            signs += [1.0, -1.0, 1.0] * 6
         if self.arm_points:
             width = 3 if getattr(self, "wrist_only", False) else 6
             indices += list(range(9 + width, 9 + 2 * width)) + list(range(9, 9 + width))
@@ -872,7 +898,15 @@ class hand_request(ObservationV2):
         forbidden = (touched.any(-1) & ~active[:, 0]).any(-1) & window
         if hasattr(self, "violated"):
             self.violated |= forbidden
-        match = ((gap <= 0.08) & touched[:, None]).any(-1)
+        if self.palm_pose:
+            # Compare the measured collision patch to the requested region.
+            patch = torch.stack([s.data.contact_pos_w[:, 0, 0] for s in self.sensors], 1)
+            patch = quat_rotate_inverse(c.obj_quat_w[:, None].expand(-1, 12, -1),
+                                        patch - c.obj_pos_w[:, None]).reshape_as(pos)
+            distance = (patch[:, None] - self.center[both][:, :, :, None]).norm(dim=-1)
+        else:
+            distance = gap
+        match = ((distance <= 0.08) & touched[:, None]).any(-1)
         exact = (
             window[:, None]
             & (match | ~active).all(-1)
@@ -925,6 +959,13 @@ class hand_request(ObservationV2):
             # Punish touching the suppressed hand anywhere in the event window,
             # not just during the three consecutive hit ticks.
             reward -= 1.5 * forbidden * self.disabled.any(-1)
+        if self.palm_pose and not self.paired:
+            from hoi_geometry.palm import descriptor, shaping
+            raw_base = c.robot_body_pos_w[:, self.palm_ids] - c.obj_pos_w[:, None]
+            base = quat_rotate_inverse(c.obj_quat_w[:, None].expand(-1, 6, -1),
+                                       raw_base).reshape(-1, 2, 3, 3)
+            actual = descriptor(base, pos, self.center[k])
+            reward += shaping(actual, self.palm_targets[k], enabled, rel, match[:, 0])
         if getattr(self, "arm_points", False) and not self.paired:
             raw_arm = c.robot_body_pos_w[:, self.arm_ids] - c.obj_pos_w[:, None]
             actual = quat_rotate_inverse(

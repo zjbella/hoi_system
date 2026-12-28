@@ -35,6 +35,9 @@ mkdir -p "$AA_RUN_STATE_DIR"
 git rev-parse HEAD > "$RUN_DIR/code_revision.txt"
 ranks=$(awk -F, '{print NF}' <<<"$CARDS")
 args=()
+if [[ ${PALM27:-0} == 1 ]];then
+    args+=("+task.observation.mode.hand_request.palm_pose=true")
+fi
 if [[ $stage == student3 ]];then
     args+=(algo.goal_only_ppo=true)
 else
