@@ -23,7 +23,7 @@ cd ~/zhangjin/hoi_system
 
 ## 执行器
 
-四阶段示例使用独立实验名。当前训练无需重复启动。每张卡 4096 环境，默认使用 smalltable_rollout.npz 对应的接触库。Student2 和 Student3A 使用 45% 的跨示范采样概率。Student3A 在脚本中的阶段名为 `student3`。
+四阶段示例使用独立实验名。默认 Teacher 从随机初始化直接训练 1600 轮，首轮即启用持续受力对夹奖励，权重 2.0。无需父权重或额外 600 轮。历史两段式实验保留用于比较。当前训练无需重复启动。每张卡 4096 环境，默认使用 smalltable_rollout.npz 对应的接触库。Student2 和 Student3A 使用 45% 的跨示范采样概率。Student3A 在脚本中的阶段名为 `student3`。
 
 ```bash
 set -e

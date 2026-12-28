@@ -12,7 +12,8 @@ stage=${1:?stage}
 root="$PWD/outputs/$tag"
 case "$stage" in
  teacher)
-   export ALIGNED_NATIVE=1
+   unset GRIP_PARENT
+   export ALIGNED_NATIVE=1 GRIP_DIRECT=1
    exec bash scripts/raw_teacher.sh "$tag";;
  review)
    export ALIGNED_NATIVE=1 CARD=5

@@ -33,20 +33,32 @@ if [[ -n ${2:-} ]]; then
   if [[ ${ARCHIVE:-source} == rollout ]];then N=209;else N=210;fi
   args+=("checkpoint_path=$(realpath -e "$2")")
 fi
-if [[ -n ${GRIP_PARENT:-} && -z ${2:-} ]];then
+if [[ ( ${GRIP_DIRECT:-0} == 1 || -n ${GRIP_PARENT:-} ) && -z ${2:-} ]];then
   [[ $algo == hoi.ppo_distill && $ARCHIVE == rollout && ${ALIGNED_NATIVE:-0} == 1 ]] || exit 2
-  args+=("checkpoint_path=$(realpath -e "$GRIP_PARENT")" algo.lr=0.0001
+  if [[ ${GRIP_DIRECT:-0} == 1 ]];then
+    [[ -z ${GRIP_PARENT:-} ]] || exit 2
+    duration=0  # continuous bonus only during actual loaded opposition
+  else
+    duration=10
+    args+=("checkpoint_path=$(realpath -e "$GRIP_PARENT")" algo.lr=0.0001)
+  fi
+  args+=(
          '+task.observation.mode={hand_request:{bank_path:"",pair_path:"",strategy:aligned,tracking_only:true,native_only:true,track_points:true,arm_points:true,wrist_only:true,program:true,command_dim:33}}'
-         '+task.reward.object.reference_opposition={weight:2.0,strict_load:true,closure_frames:10,release_frames:5}')
+         "+task.reward.object.reference_opposition={weight:2.0,strict_load:true,closure_frames:$duration,release_frames:5}")
 fi
 mkdir -p "$RUN_DIR" "$AA_RUN_STATE_DIR"
 git rev-parse HEAD >"$RUN_DIR/code_revision.txt"
 cd "$AA_FRAMEWORK_ROOT"
-"$AA_FRAMEWORK_ROOT/venv/isaac51/.venv/bin/python" scripts/launch_ddp.py "$GPU_IDS" "$root/scripts/train_generator_minimal.py" \
+launch=(scripts/launch_ddp.py "$GPU_IDS" "$root/scripts/train_generator_minimal.py")
+if [[ ${TEACHER_PRINT_CONFIG:-0} == 1 ]];then
+  launch=("$root/scripts/train_generator_minimal.py" --cfg job)
+fi
+"$AA_FRAMEWORK_ROOT/venv/isaac51/.venv/bin/python" "${launch[@]}" \
  task=G1HoiObjNew algo="$algo" 'algo.in_keys=[policy,extero,goal,future]' algo.muon=True algo.entropy_coef=0.0005 discard_unused_obs=false \
  task.num_envs="$N" eval=false wandb.mode=offline checkpoint_interval=50 upload_interval=200 \
  ++task.sim.physx.gpu_max_rigid_patch_count=524288 total_frames="$((N*32*ranks*${TEACHER_UPDATES:-3200}))" \
  "exp_name=raw_$tag" "hydra.run.dir=$RUN_DIR" "${args[@]}"
+if [[ ${TEACHER_PRINT_CONFIG:-0} == 1 ]];then exit 0;fi
 if [[ -z ${2:-} ]];then
  ck=$(python -c 'import yaml,sys;print(yaml.safe_load(open(sys.argv[1]))["run_dir"]+"/checkpoint_final.pt")' "$AA_RUN_STATE_DIR/run_state.yaml")
  test -s "$ck"
