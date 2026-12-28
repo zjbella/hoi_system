@@ -12,7 +12,7 @@ from intent_replay import save
 from intent_trial import tasks
 
 
-def build(root, base, archive, inputs, test, seed):
+def build(root, base, archive, inputs, test, seed, kd=False):
     split = 2 if test else 0
     k = 4
     z, host, fam, h, j, g, q, c, mass, clock, _ = tasks(
@@ -34,7 +34,8 @@ def build(root, base, archive, inputs, test, seed):
         new = load(root / "updated/effects.pt")
         assert new["actor"] == old["actor"]
         assert not np.intersect1d(fam, new["rank"]["family"].numpy()).size
-        heads.extend([new, load(root / "updated/without_effect.pt")])
+        ablation = "matched.pt" if kd else "without_effect.pt"
+        heads.extend([new, load(root / "updated" / ablation)])
     estimates = [posterior(proposals, head, n) for head in heads]
     prob = np.stack([p["prob"] for p in estimates], 1)
     # Repeat each candidate in a shuffled lane to measure simulator variance.
@@ -69,6 +70,7 @@ def build(root, base, archive, inputs, test, seed):
         pick=prob.argmax(-1),
         blocked=estimates[0]["abstain"],
         seed=seed,
+        preview_distillation=kd,
         flow_sha=digest(base / "response_flow.pt"),
         scorer_sha=digest((root / "updated" if test else base) / "effects.pt"),
     )
@@ -79,6 +81,7 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("root", type=Path)
     ap.add_argument("--test", action="store_true")
+    ap.add_argument("--kd", action="store_true")
     ap.add_argument("--seed", type=int, required=True)
     ap.add_argument("--base", type=Path, default=Path("outputs/intent28/updated"))
     ap.add_argument(

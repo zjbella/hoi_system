@@ -83,7 +83,7 @@ def net(dim):
     )
 
 
-def fit(p, y, base, execution, epochs=42):
+def fit(p, y, base, execution, epochs=42, *, preview=None):
     check_train(p)
     grid = group_ids(p)
     assert grid.shape[1] == 4
@@ -120,6 +120,10 @@ def fit(p, y, base, execution, epochs=42):
                     cmp = gt[:, :, j, None] > gt[:, None, :, j]
                     pairs = F.softplus(v[:, None, :] - v[:, :, None])
                     loss = loss + weight * (pairs * cmp).sum() / cmp.sum().clamp_min(1)
+                if preview is not None:
+                    from preview_distill import decision_loss
+
+                    loss = loss + 0.40 * decision_loss(z, preview, idx)
                 opt.zero_grad(set_to_none=True)
                 loss.backward()
                 nn.utils.clip_grad_norm_(f.parameters(), 1, error_if_nonfinite=True)

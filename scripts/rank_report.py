@@ -48,7 +48,12 @@ def report(root):
     for key in ("task", "clock", "mass_ratio"):
         assert (p[key][grid] == p[key][grid[:, :1]]).all()
     anchor = rows[0, :, 0]
-    names = ("her", "rank", "rank_no_effect")
+    kd = bool(b.get("preview_distillation", False))
+    names = (
+        ("original", "distilled", "matched")
+        if kd
+        else ("her", "rank", "rank_no_effect")
+    )
     sel = {name: rows[:, np.arange(n), b["pick"][:, j]] for j, name in enumerate(names)}
     fam = p["family"][anchor]
     goal = p["goal_id"][anchor]
@@ -75,7 +80,7 @@ def report(root):
                 for i, key in enumerate(("move", "lift", "turn", "pull"))
             },
         )
-    delta = label[sel["rank"]] - label[sel["her"]]
+    delta = label[sel[names[1]]] - label[sel[names[0]]]
     families = np.unique(fam)
     values = np.stack([delta[:, fam == v].mean((0, 1)) for v in families])
     draws = np.random.default_rng(490217).integers(
@@ -109,7 +114,7 @@ def report(root):
         scores=stats,
         delta=change,
         failures=diag,
-        different_pick=int((sel["her"][0] != sel["rank"][0]).sum()),
+        different_pick=int((sel[names[0]][0] != sel[names[1]][0]).sum()),
         oracle=joint.any(2).sum(1).tolist(),
         repeatable_oracle=int(joint.all(0).any(1).sum()),
         random=(joint.sum(2) / valid.sum(1).clip(1)).mean(1).tolist(),
@@ -118,6 +123,10 @@ def report(root):
     out["preview_analysis"] = breakdown(
         b["prob"][:, 1], y["settled_request"], rows, label, fam, goal, valid
     )
+    if kd:
+        from preview_distill import compare
+
+        out["distillation"] = compare(rows, b, label, y["settled_request"], fam, draws)
     (d / "report.json").write_text(json.dumps(out, indent=2, allow_nan=False))
     with (d / "cases.csv").open("w") as fp:
         w = csv.writer(fp)
