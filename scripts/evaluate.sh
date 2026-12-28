@@ -29,9 +29,12 @@ fi
 if [[ -n ${HOI_ROLLOUT_DIR:-} ]];then
   args+=("task.command.motion_path=$HOI_ARCHIVE"
          "task.observation.mode.hand_request.bank_path=$HOI_ROLLOUT_DIR/bank.npz"
-         "task.observation.mode.hand_request.pair_path=$HOI_ROLLOUT_DIR/reference_pairs.npz"
-         "task.reward.regularization.interaction_smp.path=$HOI_ROLLOUT_DIR/body.pt"
-         '~task.reward.regularization.smp_guidance_reward')
+         "task.observation.mode.hand_request.pair_path=$HOI_ROLLOUT_DIR/reference_pairs.npz")
+  # The frozen 3BC wrist runner uses Student3A with lower-body SMP.
+  if [[ $mode != wrist ]]; then
+    args+=("task.reward.regularization.interaction_smp.path=$HOI_ROLLOUT_DIR/body.pt"
+           '~task.reward.regularization.smp_guidance_reward')
+  fi
 fi
 N=$(python -c 'import numpy as n,os; print(len(n.load(os.environ["LOOP_EVAL"])["host"]))')
 audit="$d/${mode}_physics_errors.log"
