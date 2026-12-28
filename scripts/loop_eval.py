@@ -370,9 +370,9 @@ def evaluate(cfg: TrainConfig):
         live = live.bool()
         window = (t >= -10) & (t <= 20) & live
 
-        def streak(m, n):
-            z = m.float().cumsum(0)
-            return (z - torch.nn.functional.pad(z[:-n], (0, 0, n, 0))) >= n
+        # Even the longest episode can end before the 25-step hold window.
+        # Share the fixed-length, short-trace-safe implementation with physical_metrics.
+        streak = effects.streak
 
         event = streak(correct.bool() & window, 3)
         aligned_event = streak(faithful.bool() & window, 3)

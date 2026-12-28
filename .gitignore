@@ -1,5 +1,5 @@
 outputs/
-data
+/data/
 /assets/
 /src/assets
 __pycache__/
@@ -10,3 +10,17 @@ __pycache__/
 evidence/
 /films
 frames/
+
+# Local environments, credentials and training artifacts
+.env
+.env.*
+!.env.example
+.venv/
+*.pem
+*.key
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+wandb/
+swanlog/
