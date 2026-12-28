@@ -102,7 +102,7 @@ def load():
         )
     )
     model = mj.MjModel.from_xml_path(
-        str(next(Path("../genrl/assets/unitree_g1").resolve().glob("*.xml")))
+        str(next((Path(__file__).resolve().parents[1] / "genrl/assets/unitree_g1").resolve().glob("*.xml")))
     )
     data = mj.MjData(model)
     jids = [model.joint(k).qposadr[0] for k in cfg["joint_names"]]

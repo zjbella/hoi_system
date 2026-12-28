@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Common entry point. Run paths are relative to this repository.
+set -eo pipefail
+cd "$(dirname "$(realpath "$0")")"
+cmd=${1:-help}
+if (( $# )); then shift; fi
+case "$cmd" in
+  check)
+    bash scripts/setup.sh
+    source scripts/env.sh
+    export CUDA_VISIBLE_DEVICES="" OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=2
+    python tests/workspace_test.py
+    python tests/selection_test.py outputs/kd28
+    python tests/palm_test.py outputs/kd28/test/pool.npz
+    ;;
+  stage)
+    : "${TAG:?Set TAG to a separate run name}"
+    exec bash scripts/distill28.sh "$@";;
+  generate)
+    source scripts/env.sh
+    exec python scripts/generate.py "$@";;
+  loop)
+    [[ $# == 1 && $1 =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]*$ ]] || { echo "Usage: ./hoi loop RUN_NAME" >&2;exit 2; }
+    : "${CARD:?Choose an available GPU}"
+    export CARD
+    bash scripts/setup.sh
+    root="outputs/loops/$1"
+    mkdir -p outputs/loops
+    mkdir "$root"
+    bash scripts/her_cycle.sh "$root/her"
+    bash scripts/intent_cycle.sh "$root/intent" "$root/her"
+    bash scripts/selection_cycle.sh "$root/select" "$root/intent/updated"
+    bash scripts/preview_cycle.sh "$root/preview" "$root/select"
+    ;;
+  help|-h|--help)
+    cat <<'HELP'
+./hoi check                                     CPU checks on the installed workspace
+TAG=NAME ./hoi stage teacher                    train reference tracker
+TAG=NAME ./hoi stage student1|student2|student3 [PARENT.pt]
+./hoi generate STATE.npz MODEL_DIR OUT_DIR [--k 4]
+CARD=N ./hoi loop RUN_NAME                      new 3BC feedback run
+See WORKSPACE.md for the Grip and palm variants and the training dependencies.
+HELP
+    ;;
+  *) echo "Unknown command. Run ./hoi help" >&2;exit 2;;
+esac

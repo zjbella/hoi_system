@@ -10,8 +10,8 @@ base=outputs/pilot_v2
 mkdir -p "$root"
 exec 8>"$root/cycle.lock"
 flock -n 8
-actor=$(realpath -e ../hoi_bank/outputs/extend_bc_wrist/final.pt)
-test "$(sha256sum "$actor") wrist 21 weave" = "$(cat "$base/identity")"
+actor=$(realpath -e outputs/history/bank/extend_bc_wrist/final.pt)
+python scripts/artifact_paths.py "$base/identity" "$actor"
 if [[ -f "$root/identity" ]]; then
   cmp "$base/identity" "$root/identity"
 else

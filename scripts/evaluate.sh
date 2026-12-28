@@ -15,8 +15,8 @@ palm27)
        'algo.teacher_keys=[goal,future,extero,policy]' 'algo.privileged_in_keys=[goal,future]'
        'algo.condition_keys=[longterm,mode]' '~task.observation.extero.object_goal_progress'
        '~task.observation.extero.target_pos_b' '~task.observation.extero.target_rot_b');;
-wrist) ckpt=../hoi_bank/outputs/extend_bc_wrist/final.pt;;
-surface) ckpt=../hoi_bank/outputs/fidelity/Surface15/final.pt
+wrist) ckpt=outputs/history/bank/extend_bc_wrist/final.pt;;
+surface) ckpt=outputs/history/bank/fidelity/Surface15/final.pt
 args+=(+task.observation.mode.hand_request.wrist_only=true +task.observation.mode.hand_request.surface_mode=reward);;
 program|student1|student2)
  ckpt=${POLICY:?set POLICY to the matching checkpoint}

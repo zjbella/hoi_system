@@ -26,7 +26,7 @@ a = p.parse_args()
 t.manual_seed(230)
 t.set_num_threads(4)
 device = a.device
-root = Path("../hoi_bank")
+root = Path(__file__).resolve().parents[2]
 bank = root / "outputs/generated_motion_novel_reconstruct.npz"
 z = dict(np.load(bank))
 ckpt = next(Path("outputs/flow_matching-unet-geom").glob("*/checkpoints/last.pt"))

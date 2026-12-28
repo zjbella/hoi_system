@@ -3,6 +3,7 @@
 set -eo pipefail
 source "$(dirname "$0")/env.sh"
 d=${1:-outputs/select28}
+base=${2:-outputs/intent28/updated}
 export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=3 CARD=${CARD:-6}
 selection_cpu() { CUDA_VISIBLE_DEVICES='' python "$@"; }
 mkdir -p "$d"
@@ -14,13 +15,13 @@ if [[ ${JOIN_DATA:-0} == 1 ]];then
 fi
 for phase in train test;do
     if [[ $phase == test && ! -s "$d/updated/training.json" ]];then
-        selection_cpu scripts/select_rank.py "$d"
+        selection_cpu scripts/select_rank.py "$d" --base "$base"
     fi
     if [[ ! -s "$d/$phase/precommit.sha256" ]];then
         if [[ $phase == train ]];then
-            selection_cpu scripts/rank_pool.py "$d" --seed 490217
+            selection_cpu scripts/rank_pool.py "$d" --base "$base" --seed 490217
         else
-            selection_cpu scripts/rank_pool.py "$d" --seed 394051 --test
+            selection_cpu scripts/rank_pool.py "$d" --base "$base" --seed 394051 --test
         fi
     fi
     (cd "$d/$phase";sha256sum -c precommit.sha256)

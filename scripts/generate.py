@@ -43,7 +43,12 @@ TRANSFER = (
 
 
 def load(file):
-    return torch.load(file, map_location="cpu", weights_only=True)
+    from artifact_paths import artifact_path
+
+    data = torch.load(file, map_location="cpu", weights_only=True)
+    if isinstance(data, dict) and isinstance(data.get("actor"), str):
+        data["actor"] = str(artifact_path(data["actor"]))
+    return data
 
 
 def state(x, nominal=1.26648605):

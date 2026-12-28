@@ -8,8 +8,8 @@ out=$(realpath -m "$3")
 if test -e "$out/pool.npz";then echo "Use a fresh directory";exit 2;fi
 export PROGRAM_DIM=21 HOI_PHYSICS=weave TRAIN_REPLAY=off
 unset EXPORTED_ACTOR ALIGNED_NATIVE LOOP_EVAL TEACHER_SAMPLER COLLECT_CLIPS
-actor=$(realpath -e ../hoi_bank/outputs/extend_bc_wrist/final.pt)
-test "$(sha256sum "$actor") wrist 21 weave" = "$(cat "$root/identity")"
+actor=$(realpath -e outputs/history/bank/extend_bc_wrist/final.pt)
+python scripts/artifact_paths.py "$root/identity" "$actor"
 python - "$root" <<'PY'
 import json, sys, hashlib
 from pathlib import Path

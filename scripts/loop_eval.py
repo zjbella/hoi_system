@@ -49,8 +49,10 @@ def evaluate(cfg: TrainConfig):
         origin = env.base_env.episode_origin
         pool = np.load(os.environ["LOOP_EVAL"])
         if "policy" in pool:
+            from artifact_paths import artifact_path
+
             assert (
-                Path(str(pool["policy"])).resolve()
+                artifact_path(str(pool["policy"])).resolve()
                 == Path(cfg.checkpoint_path).resolve()
             )
         if "reset_joint_pos" in pool:

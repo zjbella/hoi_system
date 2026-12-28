@@ -1,17 +1,17 @@
 #!/bin/bash
-# Run once in a sibling directory of hoi_bank, genrl, active-adaptation and env.sh.
+# Check the installed workspace without changing model weights or starting a run.
 set -eo pipefail
 cd "$(dirname "$0")/.."
-mkdir -p outputs
-link() {
- test -e "$1"
- if [[ ! -e $2 ]];then ln -s "$(realpath --relative-to="$(dirname "$2")" "$1")" "$2";fi
- [[ "$(realpath "$1")" == "$(realpath "$2")" ]]
-}
-link ../hoi_bank/data data
-link ../hoi_bank/src/assets src/assets
-for f in generated_motion_novel_reconstruct reference_pairs guides hand_style;do
- link "../hoi_bank/outputs/$f.npz" "outputs/$f.npz"
+for file in ../env.sh ../active-adaptation/scripts/train_ppo.py \
+    ../weave24/newrl/data/weave/smalltable_rollout.npz \
+    genrl/src/genrl/contact/geometry.py data/meta.yaml data/objects/smalltable/smalltable.obj \
+    outputs/rollout4/inputs/{bank,reference_pairs}.npz \
+    outputs/{generated_motion_novel_reconstruct,reference_pairs,guides,hand_style}.npz \
+    outputs/history/bank/{extend_bc_wrist,fidelity/Surface15}/final.pt; do
+    [[ -s "$file" ]] || { echo "Missing $file" >&2;exit 1; }
 done
-test -f ../genrl/src/genrl/contact/geometry.py
-test -f ../env.sh
+test -d src/assets/unitree_g1
+test -d genrl/assets/unitree_g1/meshes
+source scripts/env.sh
+python scripts/artifact_paths.py outputs/pilot_v2/identity outputs/history/bank/extend_bc_wrist/final.pt
+printf 'Workspace and 3BC controller verified in %s\n' "$PWD"

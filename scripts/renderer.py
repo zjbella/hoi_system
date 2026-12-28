@@ -11,7 +11,7 @@ import numpy as np
 from PIL import ImageFont
 
 W, H = 480, 396
-path = next(Path("../genrl/assets/unitree_g1").resolve().glob("*.xml"))
+path = next((Path(__file__).resolve().parents[1] / "genrl/assets/unitree_g1").resolve().glob("*.xml"))
 table = Path("data/objects/smalltable/smalltable.obj").resolve()
 xml = (
     path.read_text()

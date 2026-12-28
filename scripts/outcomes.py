@@ -40,8 +40,15 @@ E = len(SCALE)
 
 
 def read(path):
+    from artifact_paths import artifact_path
+
     with np.load(path, allow_pickle=False) as f:
-        return {k: f[k] for k in f.files}
+        data = {k: f[k] for k in f.files}
+    for key in ("policy", "checkpoint"):
+        value = data.get(key)
+        if isinstance(value, np.ndarray) and value.ndim == 0 and value.dtype.kind == "U":
+            data[key] = np.asarray(str(artifact_path(str(value))))
+    return data
 
 
 def columns(*xs):

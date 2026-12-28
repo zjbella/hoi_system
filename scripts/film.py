@@ -11,7 +11,7 @@ import yaml
 from PIL import Image, ImageDraw
 from renderer import H, W, bold, cam, m, model, mono
 
-root = Path("../hoi_bank/outputs")
+root = Path("outputs/history/bank")
 workspace = Path(os.environ.get("HOI_ROLLOUT_DIR", "outputs"))
 archive = Path(os.environ["HOI_ARCHIVE"]) if os.environ.get("HOI_ROLLOUT_DIR") else Path("data/smalltable_42clip_var5.npz")
 joint_names = yaml.safe_load((archive.parent/"meta.yaml").read_text())["joint_names"]
