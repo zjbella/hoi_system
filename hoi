@@ -39,7 +39,6 @@ TAG=NAME ./hoi stage teacher                    train reference tracker
 TAG=NAME ./hoi stage student1|student2|student3 [PARENT.pt]
 ./hoi generate STATE.npz MODEL_DIR OUT_DIR [--k 4]
 CARD=N ./hoi loop RUN_NAME                      new 3BC feedback run
-See WORKSPACE.md for the Grip and palm variants and the training dependencies.
 HELP
     ;;
   *) echo "Unknown command. Run ./hoi help" >&2;exit 2;;
