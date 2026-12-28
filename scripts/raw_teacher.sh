@@ -33,6 +33,12 @@ if [[ -n ${2:-} ]]; then
   if [[ ${ARCHIVE:-source} == rollout ]];then N=209;else N=210;fi
   args+=("checkpoint_path=$(realpath -e "$2")")
 fi
+if [[ -n ${GRIP_PARENT:-} && -z ${2:-} ]];then
+  [[ $algo == hoi.ppo_distill && $ARCHIVE == rollout && ${ALIGNED_NATIVE:-0} == 1 ]] || exit 2
+  args+=("checkpoint_path=$(realpath -e "$GRIP_PARENT")" algo.lr=0.0001
+         '+task.observation.mode={hand_request:{bank_path:"",pair_path:"",strategy:aligned,tracking_only:true,native_only:true,track_points:true,arm_points:true,wrist_only:true,program:true,command_dim:33}}'
+         '+task.reward.object.reference_opposition={weight:2.0,strict_load:true,closure_frames:10,release_frames:5}')
+fi
 mkdir -p "$RUN_DIR" "$AA_RUN_STATE_DIR"
 git rev-parse HEAD >"$RUN_DIR/code_revision.txt"
 cd "$AA_FRAMEWORK_ROOT"

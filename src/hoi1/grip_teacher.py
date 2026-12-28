@@ -229,10 +229,16 @@ class reference_opposition(RewardV2):
     """Optional teacher ablation. Reference-conditioned contact shape around the rim."""
 
     def __init__(
-        self, weight: float, arrival_weight: float = 0.0, strict_load: bool = False
+        self, weight: float, arrival_weight: float = 0.0, strict_load: bool = False,
+        closure_frames: int = 0, release_frames: int = 5,
     ):
         super().__init__(weight)
         self.strict_load = strict_load
+        if closure_frames < 0 or (closure_frames and not strict_load):
+            raise ValueError("Timed closure requires table-filtered contact")
+        self.closure_frames = closure_frames
+        self.release_frames = release_frames
+        self.pulse = None
         if strict_load and arrival_weight:
             raise ValueError("Keep motion shaping separate from contact")
         self.arrival_weight = float(arrival_weight)
@@ -258,11 +264,20 @@ class reference_opposition(RewardV2):
         self.sim = [c.robot.body_names.index(n) for n in NAMES]
         self.filtered = [env.scene.sensors[f"hand_obj_{i}"] for i in range(12)]
 
+        if self.closure_frames:
+            from .opposition import ContactPulse
+            self.pulse = ContactPulse(
+                self.num_envs, self.device, self.closure_frames, self.release_frames
+            )
         if self.arrival_weight:
             from .opposition import hand_onsets
 
             label = c.motion.contact_label[:, self.ref].gt(0).view(-1, 2, 6)
             self.starts = hand_onsets(label, c.motion.clip_lengths)
+
+    def reset(self, env_ids, tensordict):
+        if self.pulse is not None:
+            self.pulse.reset(env_ids)
 
     def _compute(self):
         from .opposition import arrival, match
@@ -288,7 +303,8 @@ class reference_opposition(RewardV2):
                 [a.data.contact_pos_w[:, 0, 0] for a in self.filtered], 1
             )
             value = loaded_surface(
-                y, labels, force, local(patches, c.obj_pos_w, c.obj_quat_w), self.boxes
+                y, labels, force, local(patches, c.obj_pos_w, c.obj_quat_w), self.boxes,
+                pulse=self.pulse, frame=self.env.episode_length_buf,
             )
             return (1.0 - freedom(c)) * value[:, None]
         # Historical diagnostic, preserve 5-point behavior for archived runs.

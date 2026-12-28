@@ -95,7 +95,46 @@ def arrival(actual, reference, onsets, step):
     return (gate * precision.mean(-1)).sum(-1) / gate.sum(-1).clamp_min(1)
 
 
-def loaded_surface(target, labels, forces, patch, boxes, *, audit=False):
+class ContactPulse:
+    """One short, force-gated closure bonus per reference contact bout per hand.
+
+    Losing contact never pauses or replenishes the window. A new episode or
+    a sustained release in the reference re-arms it. Rows reset independently.
+    """
+
+    def __init__(self, n, device, duration, release):
+        if duration < 1 or release < 1:
+            raise ValueError("Contact pulse and release must be positive frame counts")
+        self.duration = duration
+        self.release = release
+        self.first = torch.full((n, 2), -1, dtype=torch.long, device=device)
+        self.last_reference = self.first.clone()
+
+    def reset(self, ids):
+        self.first[ids] = -1
+        self.last_reference[ids] = -1
+
+    def gate(self, active, opposed_contact, frame):
+        now = frame.reshape(-1, 1).long()
+        # Count consecutive reference-off frames, not the actor's open fingers.
+        released = (now - self.last_reference - active.long()) >= self.release
+        self.first.masked_fill_(released, -1)
+        self.last_reference.copy_(torch.where(active, now, self.last_reference))
+        start = active & opposed_contact & (self.first < 0)
+        self.first.copy_(torch.where(start, now, self.first))
+        age = now - self.first
+        return (
+            active
+            & opposed_contact
+            & (self.first >= 0)
+            & (age >= 0)
+            & (age < self.duration)
+        )
+
+
+def loaded_surface(
+    target, labels, forces, patch, boxes, *, audit=False, pulse=None, frame=None
+):
     """Score table-filtered patches only. Object frame, N x 2 x 6 x 3.
 
     Weave supplies link origins, not measured contact points. The closest face
@@ -111,6 +150,7 @@ def loaded_surface(target, labels, forces, patch, boxes, *, audit=False):
     valid = (
         finite
         & labels
+        & torch.isfinite(forces)
         & (forces > 1.0)
         & (gap.abs() <= 0.012)
         & (error <= 0.08)
@@ -118,7 +158,7 @@ def loaded_surface(target, labels, forces, patch, boxes, *, audit=False):
     )
     qualified = (
         valid.float()
-        * (forces / 3.0).clamp(0, 1)
+        * (torch.nan_to_num(forces) / 3.0).clamp(0, 1)
         * torch.exp(-error.square() / 0.055**2)
     )
 
@@ -128,6 +168,11 @@ def loaded_surface(target, labels, forces, patch, boxes, *, audit=False):
     want = opposed(expected) & labels[..., :2, None] & labels[..., None, 2:]
     pair = torch.minimum(qualified[..., :2, None], qualified[..., None, 2:])
     closure = (pair * want * opposed(normal)).amax((-1, -2))
+    if pulse is not None:
+        if frame is None:
+            raise ValueError("A per-environment frame clock is required")
+        gate = pulse.gate(labels.any(-1), closure > 0, frame)
+        closure = closure * gate
     coverage = qualified.sum(-1) / labels.sum(-1).clamp_min(1)
     # Individual loaded links give partial credit. No force, no contact credit.
     score = torch.where(want.any((-1, -2)), 0.35 * coverage + 0.65 * closure, coverage)
