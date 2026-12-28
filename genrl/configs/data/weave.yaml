@@ -1,0 +1,12 @@
+root: /mnt/workspace/btx0424/Weave
+split: test
+objects:
+  - smalltable
+  - largetable
+  - smallbox
+  - largebox
+  - floorlamp
+duration: 1.0
+speed_threshold: 0.2
+sample_hz: null
+endpoint: object_motion
