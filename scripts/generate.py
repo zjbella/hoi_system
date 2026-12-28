@@ -87,6 +87,7 @@ def physical_set(
     *,
     object_name="smalltable",
     object_geom=None,
+    intent=None,
 ):
     """Pure learned sampler. No exemplar-neighbour search in this branch."""
     # This decoder and the calibrated outcome head only know the smalltable collider.
@@ -112,6 +113,8 @@ def physical_set(
         noise_group=noise_group,
         object_name=object_name,
         object_geom=object_geom,
+        intent=intent,
+        full_response=True,
     )
     fk, bounds = infrastructure(names, "cpu")
     x = prepare(torch.from_numpy(x), fk)
@@ -126,7 +129,9 @@ def physical_set(
         x[:, :10] = new
     r = decode(fk, x, bounds)
     p = {key: v.detach().numpy() for key, v in r.items()}
-    p.update(clip=x.detach().numpy(), predicted_response=post)
+    p.update(clip=x.detach().numpy(), predicted_response=post[:, :8])
+    if post.shape[1] == 20:
+        p["forecast"] = post
     assert np.isfinite(p["clip"]).all()
     return attach(p, c, mass, clock, k)
 
@@ -209,6 +214,7 @@ def deploy(
         noise_group=noise_group,
         object_name=x.get("object_name", "smalltable"),
         object_geom=x.get("object_geom"),
+        intent=x.get("intent"),
     )
     f = posterior(p, head, len(c))
     out = choose(p, f, len(c))
@@ -220,6 +226,12 @@ def deploy(
             np.arange(len(c)) * k + out["proposal"]
         ],
     )
+    selected = np.arange(len(c)) * k + out["proposal"]
+    if "forecast" in p:
+        out["forecast"] = p["forecast"][selected]
+    if "success_prob" in f:
+        out["success_prob"] = f["success_prob"][selected]
+        out["success_labels"] = np.asarray(head["rerank"]["labels"])
     return out
 
 
@@ -258,12 +270,16 @@ def main():
             args.seed,
             object_name=inputs.get("object_name", "smalltable"),
             object_geom=inputs.get("object_geom"),
+            intent=inputs.get("intent"),
+            fixed_clip=inputs.get("fixed_clip"),
+            full_response=True,
         )
         args.output.mkdir(parents=True, exist_ok=True)
         np.savez_compressed(
             args.output / "samples.npz",
             clip=clips,
-            predicted_response=effects,
+            predicted_response=effects[:, :8],
+            **({"forecast": effects} if effects.shape[1] == 20 else {}),
             row=repeat(np.arange(len(c)), args.k),
             seed=args.seed,
             k=args.k,
@@ -274,6 +290,8 @@ def main():
             ),
         )
         return
+    if "fixed_clip" in inputs:
+        raise ValueError("Use --samples-only to forecast a fixed clip")
     model = load(args.directory / "effects.pt")
     out = deploy(
         inputs,
@@ -283,6 +301,18 @@ def main():
         args.seed,
         repair=args.repair,
     )
+    execution = args.directory / "execution.pt"
+    if execution.is_file():
+        from intent_execution import predict
+        from feedback_cycle import digest
+
+        readout = load(execution)
+        if (
+            Path(model["actor"]).is_file()
+            and digest(Path(model["actor"])) != readout["actor_sha"]
+        ):
+            raise ValueError("Execution model calibrated for another actor")
+        out["expected_effect"] = predict(out, readout)
     support = args.directory / "support_estimate.pt"
     if support.is_file():
         from support_estimate import annotate, digest

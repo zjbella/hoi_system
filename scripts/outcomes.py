@@ -306,6 +306,10 @@ def fit(pairs, kind="effects", seeds=(3, 17, 38), epochs=110, canonical=True):
 
 @torch.no_grad()
 def infer(p, ck):
+    if 'rerank' in ck:
+        from intent_score import predict
+        parent={k:v for k,v in ck.items() if k!='rerank'}
+        return predict(p,infer(p,parent),ck['rerank'])
     width = len(ck.get("events", EVENTS))
     x = torch.from_numpy(observations(p, ck["kind"] == "blind", ck["dim"], ck["kind"]))
     j = torch.from_numpy(p["task"][:, :53])

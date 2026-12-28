@@ -427,11 +427,23 @@ def sample(
     *,
     object_name="smalltable",
     object_geom=None,
+    intent=None,
+    fixed_clip=None,
+    full_response=False,
 ):
     """Sample without access to held demonstrations. CPU reproducible Heun integration."""
     p = dict(task=task, mass_ratio=mass_ratio, clock=clock, object_name=object_name)
     if object_geom is not None:
         p["object_geom"] = object_geom
+    if ck.get("intent_version") == 1:
+        from intent_flow import sample as sample_intent
+
+        x, post = sample_intent(p, ck, k, seed, steps, noise_group, intent, fixed_clip)
+        return x, post if full_response else post[:, :8]
+    if intent is not None or fixed_clip is not None:
+        raise ValueError(
+            "Requested intent or fixed clip requires the intent checkpoint"
+        )
     c = model_context(p, ck).repeat_interleave(k, 0)
     f = Flow(len(ck["scale"]) + 8, len(ck["mu"]), ck.get("geom_dim", 0))
     f.load_state_dict(ck["state"])
